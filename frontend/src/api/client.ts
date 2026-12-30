@@ -1,5 +1,23 @@
 const TOKEN_KEY = 'suraksha_official_token';
 
+export interface OfficialPermissions {
+  can_draft_warnings: boolean;
+  can_review_approve_publish: boolean;
+  can_cancel_warnings: boolean;
+  can_check_unconfirmed: boolean;
+  can_manage_families: boolean;
+  can_delete_families: boolean;
+  can_verify_reports: boolean;
+  can_manage_rescue_visits: boolean;
+  can_manage_workers: boolean;
+  can_verify_workers: boolean;
+  can_manage_shelters: boolean;
+  can_manage_officers: boolean;
+  can_view_audit_log: boolean;
+  can_export_reports: boolean;
+  can_clear_or_reset_cases: boolean;
+}
+
 export interface OfficialUser {
   id: number;
   email: string;
@@ -9,6 +27,8 @@ export interface OfficialUser {
   operating_area: string;
   badge_id: string;
   phone: string;
+  is_active?: boolean;
+  permissions?: OfficialPermissions;
 }
 
 export function getAuthToken(): string | null {
@@ -60,6 +80,34 @@ async function request<T>(path: string, options: RequestInit = {}, auth = false)
   return res.json() as Promise<T>;
 }
 
+async function downloadAuthenticatedFile(path: string, fallbackName: string): Promise<void> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`/api${path}`, { headers });
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try {
+      const d = await res.json();
+      if (d?.detail) msg = d.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const cd = res.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="([^"]+)"/);
+  a.download = match ? match[1] : fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 function buildQuery(params: Record<string, string | undefined>): string {
   const q = new URLSearchParams();
   Object.entries(params).forEach(([k, v]) => {
@@ -70,7 +118,7 @@ function buildQuery(params: Record<string, string | undefined>): string {
 }
 
 export const api = {
-  // Authoritative LGD Administrative Locations (public read-only)
+  // Authoritative LGD Administrative Locations
   getLocationsMeta: () => request<any>('/locations/meta'),
   getStates: (q?: string) => request<{ states: any[] }>(`/locations/states${buildQuery({ q })}`),
   getDistricts: (state_code: string, q?: string) =>
@@ -82,8 +130,26 @@ export const api = {
       `/locations/villages${buildQuery({ subdistrict_code, q })}`
     ),
 
-  // Public Citizen Endpoints (no login needed)
+  // Public Citizen Endpoints
   getPublicFeed: () => request<any>('/public/feed'),
+  checkPublicStatus: (code: string) =>
+    request<any>(`/public/status/${encodeURIComponent(code.trim())}`),
+  publicRegisterFamily: (body: {
+    head_name: string;
+    age: number;
+    phone: string;
+    members_count: number;
+    state_code: string;
+    state_name?: string;
+    district_code: string;
+    district_name?: string;
+    mandal_code: string;
+    mandal_name?: string;
+    village_code?: string;
+    village_name?: string;
+    house_address: string;
+    vulnerability_indicators: string[];
+  }) => request<any>('/public/family/register', { method: 'POST', body: JSON.stringify(body) }),
   publicCheckin: (body: {
     status: 'Confirmed Safe' | 'Assistance Required';
     household_code?: string;
@@ -153,7 +219,7 @@ export const api = {
     notes?: string;
   }) => request<any>('/public/ivr-call', { method: 'POST', body: JSON.stringify(body) }),
 
-  // Government Officer Login
+  // Officer Auth & Account Management
   login: (email: string, password: string) =>
     request<{ token: string; expires_at: string; official: OfficialUser }>('/auth/login', {
       method: 'POST',
@@ -161,6 +227,35 @@ export const api = {
     }),
   logout: () => request<any>('/auth/logout', { method: 'POST' }, true),
   me: () => request<{ official: OfficialUser }>('/auth/me', {}, true),
+  changePassword: (current_password: string, new_password: string) =>
+    request<any>(
+      '/auth/change-password',
+      { method: 'POST', body: JSON.stringify({ current_password, new_password }) },
+      true
+    ),
+  getOfficers: () => request<{ officers: OfficialUser[] }>('/officers', {}, true),
+  createOfficer: (body: any) =>
+    request<{ officer: OfficialUser }>('/officers', { method: 'POST', body: JSON.stringify(body) }, true),
+  updateOfficerStatus: (id: number, is_active: boolean) =>
+    request<{ officer: OfficialUser }>(
+      `/officers/${id}`,
+      { method: 'PATCH', body: JSON.stringify({ is_active }) },
+      true
+    ),
+
+  // Audit Log & Integrations
+  getAuditLogs: (limit = 120) =>
+    request<{ logs: any[] }>(`/audit-logs?limit=${limit}`, {}, true),
+  getIntegrationsStatus: () => request<{ gateways: any[] }>('/integrations/status', {}, true),
+
+  // CSV & CAP 1.2 XML Exports
+  downloadCsv: (dataset: string, district_code?: string) =>
+    downloadAuthenticatedFile(
+      `/export/${dataset}${buildQuery({ district_code })}`,
+      `suraksha-${dataset}.csv`
+    ),
+  downloadCapXml: (alertId: number, alertCode: string) =>
+    downloadAuthenticatedFile(`/alerts/${alertId}/cap.xml`, `${alertCode}-cap12.xml`),
 
   // Protected Officer Endpoints
   resetSampleData: () => request<any>('/demo/reset', { method: 'POST' }, true),
@@ -171,8 +266,14 @@ export const api = {
   getAlerts: (params?: { district_code?: string; status?: string }) =>
     request<any>(`/alerts${buildQuery(params || {})}`, {}, true),
   createAlert: (body: any) => request<any>('/alerts', { method: 'POST', body: JSON.stringify(body) }, true),
-  transitionAlert: (id: number, target_status: string) =>
-    request<any>(`/alerts/${id}/transition`, { method: 'POST', body: JSON.stringify({ target_status }) }, true),
+  updateAlert: (id: number, body: any) =>
+    request<any>(`/alerts/${id}`, { method: 'PUT', body: JSON.stringify(body) }, true),
+  transitionAlert: (id: number, target_status: string, cancel_reason?: string) =>
+    request<any>(
+      `/alerts/${id}/transition`,
+      { method: 'POST', body: JSON.stringify({ target_status, cancel_reason: cancel_reason || '' }) },
+      true
+    ),
   checkNoResponse: (id: number) =>
     request<any>(`/alerts/${id}/simulate-no-response`, { method: 'POST' }, true),
   translateText: (text: string, target_language: 'English' | 'Telugu' | 'Hindi') =>
@@ -197,6 +298,8 @@ export const api = {
     request<any>('/households', { method: 'POST', body: JSON.stringify(body) }, true),
   updateHousehold: (id: number, body: any) =>
     request<any>(`/households/${id}`, { method: 'PUT', body: JSON.stringify(body) }, true),
+  deleteHousehold: (id: number) =>
+    request<any>(`/households/${id}`, { method: 'DELETE' }, true),
   getHouseholdHistory: (id: number) => request<any>(`/households/${id}/history`, {}, true),
 
   getReports: (district_code?: string) =>
@@ -214,11 +317,25 @@ export const api = {
 
   getVolunteers: (district_code?: string) =>
     request<any>(`/volunteers${buildQuery({ district_code })}`, {}, true),
+  createVolunteer: (body: any) =>
+    request<any>('/volunteers', { method: 'POST', body: JSON.stringify(body) }, true),
+  updateVolunteer: (id: number, body: any) =>
+    request<any>(`/volunteers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, true),
+
   getTasks: (params?: { district_code?: string; status?: string }) =>
     request<any>(`/tasks${buildQuery(params || {})}`, {}, true),
   createTask: (body: any) => request<any>('/tasks', { method: 'POST', body: JSON.stringify(body) }, true),
   updateTask: (id: number, body: any) =>
     request<any>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, true),
+
+  getShelters: (district_code?: string) =>
+    request<any>(`/shelters${buildQuery({ district_code })}`, {}, true),
+  createShelter: (body: any) =>
+    request<any>('/shelters', { method: 'POST', body: JSON.stringify(body) }, true),
+  updateShelter: (id: number, body: any) =>
+    request<any>(`/shelters/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, true),
+  deleteShelter: (id: number) =>
+    request<any>(`/shelters/${id}`, { method: 'DELETE' }, true),
 
   getMapData: (params?: { district_code?: string; mandal_code?: string; village_code?: string }) =>
     request<any>(`/map${buildQuery(params || {})}`, {}, true),

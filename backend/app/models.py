@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 DepartmentType = Literal["District Authority", "IMD / Weather", "Rescue / NDRF-SDRF"]
 DisasterType = Literal["Flood", "Cyclone", "Heatwave"]
 SeverityType = Literal["Low", "Medium", "High"]
-AlertStatusType = Literal["Draft", "Authority Review", "Approved", "Published"]
+AlertStatusType = Literal["Draft", "Authority Review", "Approved", "Published", "Cancelled"]
 HouseholdStatusType = Literal[
     "Confirmed Safe", "Assistance Required", "No Response", "Not Yet Contacted"
 ]
@@ -15,6 +15,26 @@ PriorityType = Literal["Critical", "High", "Medium", "Low"]
 class LoginInput(BaseModel):
     email: str = Field(..., min_length=4, max_length=160)
     password: str = Field(..., min_length=4, max_length=128)
+
+
+class ChangePasswordInput(BaseModel):
+    current_password: str = Field(..., min_length=4, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class OfficerCreateInput(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    department: DepartmentType
+    designation: str = Field(..., min_length=2, max_length=140)
+    operating_area: str = Field(default="All Telangana Districts", max_length=120)
+    badge_id: str = Field(..., min_length=2, max_length=60)
+    phone: str = Field(default="", max_length=30)
+
+
+class OfficerStatusUpdateInput(BaseModel):
+    is_active: bool
 
 
 class PublicCheckinInput(BaseModel):
@@ -36,6 +56,23 @@ class PublicCheckinInput(BaseModel):
     message: str = Field(default="", max_length=500)
     channel: str = Field(default="Citizen Website", max_length=60)
     alert_id: Optional[int] = None
+
+
+class PublicFamilyRegisterInput(BaseModel):
+    head_name: str = Field(..., min_length=2, max_length=120)
+    age: int = Field(default=40, ge=1, le=120)
+    phone: str = Field(..., min_length=6, max_length=30)
+    members_count: int = Field(default=1, ge=1, le=30)
+    state_code: str = Field(default="36", min_length=1, max_length=10)
+    state_name: str = Field(default="Telangana", max_length=100)
+    district_code: str = Field(..., min_length=1, max_length=20)
+    district_name: str = Field(default="", max_length=120)
+    mandal_code: str = Field(..., min_length=1, max_length=20)
+    mandal_name: str = Field(default="", max_length=120)
+    village_code: str = Field(default="", max_length=20)
+    village_name: str = Field(default="", max_length=120)
+    house_address: str = Field(..., min_length=3, max_length=300)
+    vulnerability_indicators: List[str] = Field(default_factory=list)
 
 
 class PublicReportInput(BaseModel):
@@ -213,21 +250,19 @@ class AlertCreate(BaseModel):
     created_by: str = "Government Officer"
 
 
+class AlertUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=4, max_length=160)
+    disaster_type: Optional[DisasterType] = None
+    severity: Optional[SeverityType] = None
+    description: Optional[str] = Field(default=None, min_length=8, max_length=1500)
+    emergency_instructions: Optional[str] = Field(default=None, min_length=8, max_length=1500)
+    validity_hours: Optional[int] = Field(default=None, ge=1, le=168)
+
+
 class AlertTransition(BaseModel):
     target_status: AlertStatusType
     officer_name: str = ""
-
-
-class CitizenReportCreate(BaseModel):
-    reporter_name: str = Field(..., min_length=2, max_length=100)
-    reporter_role: str = "Citizen"
-    phone: str = ""
-    village: str = Field(..., min_length=2, max_length=120)
-    area: str = Field(..., min_length=2, max_length=120)
-    lat: float = Field(default=17.3850, ge=-90, le=90)
-    lng: float = Field(default=78.4867, ge=-180, le=180)
-    description: str = Field(..., min_length=5, max_length=1200)
-    reported_category: str = ""
+    cancel_reason: str = ""
 
 
 class ReportVerifyInput(BaseModel):
@@ -244,6 +279,25 @@ class TranslateInput(BaseModel):
     text: str = Field(..., min_length=3, max_length=2000)
     target_language: Literal["English", "Telugu", "Hindi"]
     human_reviewed: bool = False
+
+
+class VolunteerCreateInput(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    phone: str = Field(..., min_length=6, max_length=30)
+    state_code: str = Field(default="36", max_length=10)
+    state_name: str = Field(default="Telangana", max_length=100)
+    district_code: str = Field(..., min_length=1, max_length=20)
+    district_name: str = Field(default="", max_length=120)
+    mandal_code: str = Field(default="", max_length=20)
+    mandal_name: str = Field(default="", max_length=120)
+    skills: str = Field(default="First Aid, Safety Checks", max_length=240)
+
+
+class VolunteerUpdateInput(BaseModel):
+    availability: Optional[Literal["Available", "On Task", "Offline"]] = None
+    verification_status: Optional[Literal["Verified", "Pending"]] = None
+    skills: Optional[str] = Field(default=None, max_length=240)
+    phone: Optional[str] = Field(default=None, max_length=30)
 
 
 class VolunteerTaskCreate(BaseModel):
@@ -264,3 +318,30 @@ class VolunteerTaskUpdate(BaseModel):
     follow_up_notes: Optional[str] = None
     household_status_update: Optional[HouseholdStatusType] = None
     updated_by: str = "Rescue Worker"
+
+
+class ShelterCreateInput(BaseModel):
+    name: str = Field(..., min_length=3, max_length=160)
+    kind: Literal["Shelter", "Assistance Point", "Incident"] = "Shelter"
+    disaster_type: str = Field(default="Flood", max_length=40)
+    severity: str = Field(default="Low", max_length=20)
+    state_code: str = Field(default="36", max_length=10)
+    state_name: str = Field(default="Telangana", max_length=100)
+    district_code: str = Field(..., min_length=1, max_length=20)
+    district_name: str = Field(default="", max_length=120)
+    mandal_code: str = Field(default="", max_length=20)
+    mandal_name: str = Field(default="", max_length=120)
+    village_code: str = Field(default="", max_length=20)
+    village_name: str = Field(default="", max_length=120)
+    capacity: int = Field(default=100, ge=0, le=50000)
+    occupied: int = Field(default=0, ge=0, le=50000)
+    status: Literal["Open", "Full", "Closed", "Active"] = "Open"
+    description: str = Field(default="", max_length=500)
+
+
+class ShelterUpdateInput(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=3, max_length=160)
+    capacity: Optional[int] = Field(default=None, ge=0, le=50000)
+    occupied: Optional[int] = Field(default=None, ge=0, le=50000)
+    status: Optional[Literal["Open", "Full", "Closed", "Active"]] = None
+    description: Optional[str] = Field(default=None, max_length=500)

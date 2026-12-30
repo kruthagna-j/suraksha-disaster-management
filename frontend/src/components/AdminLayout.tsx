@@ -6,6 +6,8 @@ import {
   Users,
   LifeBuoy,
   MapPin,
+  Building2,
+  Settings,
   ShieldCheck,
   LogOut,
   ExternalLink,
@@ -21,7 +23,9 @@ const NAV = [
   { label: 'Warnings & Messages', to: '/admin/alerts', icon: AlertTriangle },
   { label: 'Families & Public Reports', to: '/admin/people', icon: Users },
   { label: 'Rescue Teams & Visits', to: '/admin/rescue', icon: LifeBuoy },
+  { label: 'Safe Shelters & Aid Points', to: '/admin/shelters', icon: Building2 },
   { label: 'Map Showing Family Safety and Rescue Locations', to: '/admin/map', icon: MapPin },
+  { label: 'Officers, Audit & Settings', to: '/admin/settings', icon: Settings },
 ];
 
 export const AdminLayout: React.FC = () => {
@@ -97,6 +101,9 @@ export const AdminLayout: React.FC = () => {
 
   return (
     <div className="min-h-screen flex bg-[#F6F8FB] text-[#0F172A]">
+      <a href="#admin-main-content" className="skip-link">
+        Skip to main content
+      </a>
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
@@ -159,22 +166,26 @@ export const AdminLayout: React.FC = () => {
           >
             <ExternalLink className="w-3.5 h-3.5" /> Open Family Home Screen
           </Link>
-          <button
-            onClick={handleClearCases}
-            disabled={resetting}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-amber-300/40 text-xs font-semibold text-amber-200 hover:text-white hover:bg-amber-500/20 transition"
-          >
-            <X className="w-3.5 h-3.5" />
-            Clear All Cases
-          </button>
-          <button
-            onClick={handleReset}
-            disabled={resetting}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-white/15 text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition"
-          >
-            <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
-            {resetting ? 'Working...' : 'Load Sample Records'}
-          </button>
+          {official.permissions?.can_clear_or_reset_cases && (
+            <>
+              <button
+                onClick={handleClearCases}
+                disabled={resetting}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-amber-300/40 text-xs font-semibold text-amber-200 hover:text-white hover:bg-amber-500/20 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+                Clear All Cases
+              </button>
+              <button
+                onClick={handleReset}
+                disabled={resetting}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-white/15 text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition"
+              >
+                <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
+                {resetting ? 'Working...' : 'Load Sample Records'}
+              </button>
+            </>
+          )}
           <div className="pt-2 border-t border-white/10 px-1">
             <div className="text-xs font-bold truncate">{official.full_name}</div>
             <div className="text-[11px] text-emerald-300 truncate">{official.department}</div>
@@ -199,7 +210,12 @@ export const AdminLayout: React.FC = () => {
               <Menu className="w-5 h-5" />
             </button>
             <div className="hidden sm:block">
-              <div className="text-xs font-bold text-[#0F2942]">{official.designation}</div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-[#0F2942]">{official.designation}</span>
+                <span className="px-2 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[10px] font-bold text-blue-800 whitespace-nowrap shrink-0">
+                  {official.department}
+                </span>
+              </div>
               <div className="text-[11px] text-slate-500">Official ID: {official.badge_id}</div>
             </div>
           </div>
@@ -222,7 +238,7 @@ export const AdminLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-6xl w-full mx-auto">
+        <main id="admin-main-content" className="flex-1 p-4 lg:p-6 max-w-6xl w-full mx-auto">
           <Outlet context={{ selectedDistrictCode, setSelectedDistrictCode }} />
         </main>
       </div>

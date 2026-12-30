@@ -9,6 +9,7 @@ def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
     return conn
 
 
@@ -30,6 +31,69 @@ def _ensure_columns(conn: sqlite3.Connection, table: str, cols: dict) -> None:
     for col_name, col_def in cols.items():
         if col_name not in existing:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def};")
+
+
+def _migrate_alerts_allow_cancelled(conn: sqlite3.Connection) -> None:
+    """Allow 'Cancelled' status on disaster_alerts for existing SQLite databases."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='disaster_alerts'"
+    ).fetchone()
+    if not row or not row["sql"]:
+        return
+    if "'Cancelled'" in row["sql"]:
+        return
+    conn.executescript(
+        """
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE disaster_alerts_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            alert_code TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            disaster_type TEXT NOT NULL CHECK(disaster_type IN ('Flood', 'Cyclone', 'Heatwave')),
+            severity TEXT NOT NULL CHECK(severity IN ('Low', 'Medium', 'High')),
+            area TEXT NOT NULL,
+            village TEXT NOT NULL DEFAULT 'All Villages',
+            state_code TEXT NOT NULL DEFAULT '36',
+            state_name TEXT NOT NULL DEFAULT 'Telangana',
+            district_code TEXT NOT NULL DEFAULT '',
+            district_name TEXT NOT NULL DEFAULT '',
+            mandal_code TEXT NOT NULL DEFAULT '',
+            mandal_name TEXT NOT NULL DEFAULT '',
+            village_code TEXT NOT NULL DEFAULT '',
+            village_name TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL,
+            emergency_instructions TEXT NOT NULL,
+            validity_hours INTEGER NOT NULL DEFAULT 24,
+            valid_until TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Draft'
+                CHECK(status IN ('Draft', 'Authority Review', 'Approved', 'Published', 'Cancelled')),
+            created_by TEXT NOT NULL,
+            reviewed_by TEXT DEFAULT '',
+            approved_by TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            published_at TEXT DEFAULT '',
+            cancelled_at TEXT DEFAULT '',
+            cancel_reason TEXT DEFAULT ''
+        );
+        INSERT INTO disaster_alerts_new (
+            id, alert_code, title, disaster_type, severity, area, village,
+            state_code, state_name, district_code, district_name,
+            mandal_code, mandal_name, village_code, village_name,
+            description, emergency_instructions, validity_hours, valid_until,
+            status, created_by, reviewed_by, approved_by, created_at, published_at
+        )
+        SELECT
+            id, alert_code, title, disaster_type, severity, area, village,
+            state_code, state_name, district_code, district_name,
+            mandal_code, mandal_name, village_code, village_name,
+            description, emergency_instructions, validity_hours, valid_until,
+            status, created_by, reviewed_by, approved_by, created_at, published_at
+        FROM disaster_alerts;
+        DROP TABLE disaster_alerts;
+        ALTER TABLE disaster_alerts_new RENAME TO disaster_alerts;
+        PRAGMA foreign_keys = ON;
+        """
+    )
 
 
 def init_db() -> None:
@@ -103,6 +167,27 @@ def init_db() -> None:
                 FOREIGN KEY (official_id) REFERENCES official_accounts(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                actor_name TEXT NOT NULL,
+                actor_email TEXT NOT NULL,
+                department TEXT NOT NULL,
+                badge_id TEXT DEFAULT '',
+                action TEXT NOT NULL,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT DEFAULT '',
+                summary TEXT NOT NULL,
+                client_ip TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+
+            CREATE TABLE IF NOT EXISTS rate_limits (
+                bucket_key TEXT PRIMARY KEY,
+                count INTEGER NOT NULL DEFAULT 0,
+                window_start INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS households (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 household_code TEXT NOT NULL UNIQUE,
@@ -154,12 +239,14 @@ def init_db() -> None:
                 validity_hours INTEGER NOT NULL DEFAULT 24,
                 valid_until TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'Draft'
-                    CHECK(status IN ('Draft', 'Authority Review', 'Approved', 'Published')),
+                    CHECK(status IN ('Draft', 'Authority Review', 'Approved', 'Published', 'Cancelled')),
                 created_by TEXT NOT NULL,
                 reviewed_by TEXT DEFAULT '',
                 approved_by TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
-                published_at TEXT DEFAULT ''
+                published_at TEXT DEFAULT '',
+                cancelled_at TEXT DEFAULT '',
+                cancel_reason TEXT DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS citizen_reports (
@@ -370,6 +457,11 @@ def init_db() -> None:
         _ensure_columns(conn, "incident_locations", addr_cols)
         _ensure_columns(
             conn,
+            "disaster_alerts",
+            {"cancelled_at": "TEXT DEFAULT ''", "cancel_reason": "TEXT DEFAULT ''"},
+        )
+        _ensure_columns(
+            conn,
             "volunteers",
             {
                 "state_code": "TEXT NOT NULL DEFAULT '36'",
@@ -380,3 +472,4 @@ def init_db() -> None:
                 "mandal_name": "TEXT NOT NULL DEFAULT ''",
             },
         )
+        _migrate_alerts_allow_cancelled(conn)

@@ -56,6 +56,11 @@ const ALERT_STATUS_MAP: Record<string, Record<Lang, string>> = {
     Telugu: 'ప్రజలకు పంపబడింది',
     Hindi: 'जनता को भेज दी गई है',
   },
+  Cancelled: {
+    English: 'All Clear — Warning Ended',
+    Telugu: 'ప్రమాదం తొలగింది — హెచ్చరిక ముగిసింది',
+    Hindi: 'ख़तरा टला — चेतावनी समाप्त',
+  },
 };
 
 const TASK_STATUS_MAP: Record<string, Record<Lang, string>> = {

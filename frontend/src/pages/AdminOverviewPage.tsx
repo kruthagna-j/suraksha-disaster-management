@@ -14,6 +14,8 @@ import {
   LifeBuoy,
   Megaphone,
   RefreshCw,
+  Building2,
+  Download,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -31,7 +33,8 @@ import { householdStatusLabel, relayChannelLabel } from '../lib/statusLabels';
 
 export const AdminOverviewPage: React.FC = () => {
   const { selectedDistrictCode } = useOutletContext<{ selectedDistrictCode: string }>();
-  const { refreshTick, triggerRefresh, notify } = useApp();
+  const { official, refreshTick, triggerRefresh, notify } = useApp();
+  const perms = official?.permissions;
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
@@ -119,7 +122,7 @@ export const AdminOverviewPage: React.FC = () => {
           <h1 className="text-2xl font-extrabold text-[#0F172A]">Emergency Response Dashboard</h1>
           <p className="text-sm text-slate-600 mt-0.5">
             {m.total_households ?? 0} registered families • {m.total_reports ?? 0} public reports •{' '}
-            {m.available_volunteers ?? 0} verified rescue workers ready (auto-updates every 15s)
+            {m.available_volunteers ?? 0} verified rescue workers ready • {m.open_shelters ?? 0} open shelters ({m.shelter_free_spaces ?? 0} free spaces)
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -130,23 +133,39 @@ export const AdminOverviewPage: React.FC = () => {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
+          {perms?.can_draft_warnings && (
+            <button
+              onClick={() => navigate('/admin/alerts')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-xs font-bold hover:bg-[#193d5f]"
+            >
+              <Plus className="w-4 h-4" /> Write a New Warning
+            </button>
+          )}
+          {perms?.can_manage_rescue_visits && (
+            <button
+              onClick={() => navigate('/admin/rescue')}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 hover:bg-slate-50"
+            >
+              <LifeBuoy className="w-4 h-4 text-emerald-600" /> Assign a Rescue Team
+            </button>
+          )}
           <button
-            onClick={() => navigate('/admin/alerts')}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-xs font-bold hover:bg-[#193d5f]"
-          >
-            <Plus className="w-4 h-4" /> Write a New Warning
-          </button>
-          <button
-            onClick={() => navigate('/admin/rescue')}
+            onClick={() => navigate('/admin/shelters')}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 hover:bg-slate-50"
           >
-            <LifeBuoy className="w-4 h-4 text-emerald-600" /> Assign a Rescue Team
+            <Building2 className="w-4 h-4 text-teal-600" /> Safe Shelters
           </button>
           <button
             onClick={() => navigate('/admin/map')}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 hover:bg-slate-50"
           >
             <MapPin className="w-4 h-4 text-blue-600" /> Open Safety Map
+          </button>
+          <button
+            onClick={() => navigate('/admin/settings')}
+            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Shift Exports
           </button>
         </div>
       </div>

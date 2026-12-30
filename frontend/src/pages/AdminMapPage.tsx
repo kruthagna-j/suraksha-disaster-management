@@ -59,6 +59,9 @@ export const AdminMapPage: React.FC = () => {
   useEffect(() => {
     const g = groupObj.current;
     if (!g || !data) return;
+    if (data.center && mapObj.current) {
+      mapObj.current.setView([data.center.lat, data.center.lng], data.zoom || 7, { animate: true });
+    }
     g.clearLayers();
 
     if (layers.families) {

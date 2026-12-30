@@ -24,3 +24,35 @@
   font-family: 'Inter', system-ui, sans-serif;
   z-index: 1;
 }
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: #0F2942;
+  color: #fff;
+  padding: 0.75rem 1rem;
+  font-weight: 700;
+  font-size: 0.875rem;
+}
+.skip-link:focus {
+  left: 0.5rem;
+  top: 0.5rem;
+  border-radius: 0.75rem;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}
+.print-only {
+  display: none;
+}

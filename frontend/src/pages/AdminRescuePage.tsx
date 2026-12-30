@@ -1,14 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { CheckCircle2, PlayCircle, ClipboardCheck, UserPlus, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, PlayCircle, ClipboardCheck, UserPlus, ShieldCheck, Download, Plus, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useApp } from '../context/AppContext';
 import { HouseholdStatusBadge, SeverityBadge, TaskStatusBadge } from '../components/StatusBadge';
+import { AddressSelector, AdminAddressValue, EMPTY_ADDRESS } from '../components/AddressSelector';
 import { householdStatusLabel, volunteerAvailabilityLabel } from '../lib/statusLabels';
 
 export const AdminRescuePage: React.FC = () => {
   const { selectedDistrictCode } = useOutletContext<{ selectedDistrictCode: string }>();
-  const { refreshTick, triggerRefresh, notify } = useApp();
+  const { official, refreshTick, triggerRefresh, notify } = useApp();
+  const perms = official?.permissions;
+  const canManageVisits = !!perms?.can_manage_rescue_visits;
+  const canManageWorkers = !!perms?.can_manage_workers;
+  const canVerifyWorkers = !!perms?.can_verify_workers;
 
   const [volunteers, setVolunteers] = useState<any[]>([]);
   const [tasks, setTasks] = useState<any[]>([]);
@@ -16,6 +21,14 @@ export const AdminRescuePage: React.FC = () => {
   const [hhId, setHhId] = useState('');
   const [volId, setVolId] = useState('');
   const [note, setNote] = useState('');
+
+  const [showAddWorker, setShowAddWorker] = useState(false);
+  const [workerAddr, setWorkerAddr] = useState<AdminAddressValue>({ ...EMPTY_ADDRESS });
+  const [workerForm, setWorkerForm] = useState({
+    name: '',
+    phone: '',
+    skills: 'First Aid, Safety Checks',
+  });
 
   const [completeModal, setCompleteModal] = useState<any>(null);
   const [visitStatus, setVisitStatus] = useState<'Confirmed Safe' | 'Assistance Required'>('Confirmed Safe');
@@ -97,16 +110,93 @@ export const AdminRescuePage: React.FC = () => {
     }
   };
 
+  const handleAddWorker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workerAddr.district_code) {
+      notify('warning', 'Please choose the rescue worker\'s district.');
+      return;
+    }
+    try {
+      await api.createVolunteer({
+        name: workerForm.name.trim(),
+        phone: workerForm.phone.trim(),
+        skills: workerForm.skills.trim(),
+        state_code: workerAddr.state_code || '36',
+        state_name: workerAddr.state_name || 'Telangana',
+        district_code: workerAddr.district_code,
+        district_name: workerAddr.district_name,
+        mandal_code: workerAddr.mandal_code,
+        mandal_name: workerAddr.mandal_name,
+      });
+      notify(
+        'success',
+        canVerifyWorkers
+          ? `Added verified rescue worker ${workerForm.name.trim()}.`
+          : `Added ${workerForm.name.trim()}. Waiting for District Authority verification.`
+      );
+      setWorkerForm({ name: '', phone: '', skills: 'First Aid, Safety Checks' });
+      setWorkerAddr({ ...EMPTY_ADDRESS });
+      setShowAddWorker(false);
+      triggerRefresh();
+    } catch (err: any) {
+      notify('error', err.message);
+    }
+  };
+
+  const handleToggleVerify = async (v: any) => {
+    const next = v.verification_status === 'Verified' ? 'Pending' : 'Verified';
+    try {
+      await api.updateVolunteer(v.id, { verification_status: next });
+      notify('success', `${v.name} marked as ${next === 'Verified' ? 'Verified' : 'Waiting for Verification'}.`);
+      triggerRefresh();
+    } catch (err: any) {
+      notify('error', err.message);
+    }
+  };
+
+  const handleToggleAvailability = async (v: any) => {
+    const next = v.availability === 'Offline' ? 'Available' : 'Offline';
+    try {
+      await api.updateVolunteer(v.id, { availability: next });
+      notify('success', `${v.name} marked as ${volunteerAvailabilityLabel(next)}.`);
+      triggerRefresh();
+    } catch (err: any) {
+      notify('error', err.message);
+    }
+  };
+
+  const handleExportVisits = async () => {
+    try {
+      await api.downloadCsv('visits');
+      notify('success', 'Downloaded rescue visits CSV.');
+    } catch (err: any) {
+      notify('error', err.message);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-[#0F172A]">Rescue Teams &amp; Visits</h1>
-        <p className="text-sm text-slate-600 mt-0.5">
-          Assign a rescue team to a family and follow each rescue team&apos;s visit until the family is safe.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-[#0F172A]">Rescue Teams &amp; Visits</h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Assign a rescue team to a family and follow each rescue team&apos;s visit until the family is safe.
+          </p>
+        </div>
+        <button
+          onClick={handleExportVisits}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 self-start sm:self-auto"
+        >
+          <Download className="w-4 h-4" /> Export Visits CSV
+        </button>
       </div>
 
-      <form onSubmit={handleAssign} className="card-clean p-5 space-y-3">
+      {!canManageVisits ? (
+        <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900">
+          Your department ({official?.department}) has read-only visibility into rescue visits. District Authority and Rescue / NDRF-SDRF officers assign teams and update visit outcomes.
+        </div>
+      ) : (
+        <form onSubmit={handleAssign} className="card-clean p-5 space-y-3">
         <div className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
           <UserPlus className="w-4 h-4 text-blue-700" /> Assign a Rescue Team to This Family
         </div>
@@ -148,11 +238,17 @@ export const AdminRescuePage: React.FC = () => {
             className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
           />
         </div>
-      </form>
+        </form>
+      )}
 
       <div className="space-y-3">
-        <h2 className="text-base font-extrabold text-[#0F172A]">Rescue Team&apos;s Visits to Families</h2>
-        {tasks.map((t) => (
+        <h2 className="text-base font-extrabold text-[#0F172A]">Rescue Team&apos;s Visits to Families ({tasks.length})</h2>
+        {tasks.length === 0 ? (
+          <div className="card-clean p-6 text-center text-xs text-slate-500">
+            No rescue team visits have been assigned yet.
+          </div>
+        ) : (
+          tasks.map((t) => (
           <div key={t.id} className="card-clean p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -174,44 +270,77 @@ export const AdminRescuePage: React.FC = () => {
               )}
             </div>
 
-            <div className="flex flex-wrap gap-2 shrink-0">
-              {t.status === 'Pending' && (
-                <button onClick={() => updateTask(t, 'Accepted')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Accept Visit
-                </button>
-              )}
-              {t.status === 'Accepted' && (
-                <button onClick={() => updateTask(t, 'In Progress')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold">
-                  <PlayCircle className="w-3.5 h-3.5" /> Start Visit Now
-                </button>
-              )}
-              {(t.status === 'Accepted' || t.status === 'In Progress') && (
-                <button
-                  onClick={() => {
-                    setCompleteModal(t);
-                    setVisitStatus('Confirmed Safe');
-                    setVisitNotes('Rescue team met the family. They are safe and assisted.');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5" /> Finish Visit &amp; Update Safety
-                </button>
-              )}
-            </div>
+            {canManageVisits && (
+              <div className="flex flex-wrap gap-2 shrink-0">
+                {t.status === 'Pending' && (
+                  <button onClick={() => updateTask(t, 'Accepted')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Accept Visit
+                  </button>
+                )}
+                {t.status === 'Accepted' && (
+                  <button onClick={() => updateTask(t, 'In Progress')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold">
+                    <PlayCircle className="w-3.5 h-3.5" /> Start Visit Now
+                  </button>
+                )}
+                {(t.status === 'Accepted' || t.status === 'In Progress') && (
+                  <button
+                    onClick={() => {
+                      setCompleteModal(t);
+                      setVisitStatus('Confirmed Safe');
+                      setVisitNotes('Rescue team met the family. They are safe and assisted.');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5" /> Finish Visit &amp; Update Safety
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        ))}
+          ))
+        )}
       </div>
 
-      <div className="card-clean p-5 space-y-3">
-        <h2 className="text-base font-extrabold text-[#0F172A]">All Registered Rescue Workers</h2>
+      <div className="card-clean p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-[#0F172A]">All Registered Rescue Workers ({volunteers.length})</h2>
+          {canManageWorkers && (
+            <button
+              onClick={() => setShowAddWorker((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0F2942] text-white text-xs font-bold"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Rescue Worker
+            </button>
+          )}
+        </div>
+
+        {showAddWorker && canManageWorkers && (
+          <form onSubmit={handleAddWorker} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-sm">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-extrabold text-[#0F2942]">Register a New Rescue Worker / Volunteer</div>
+              <button type="button" onClick={() => setShowAddWorker(false)} aria-label="Close"><X className="w-4 h-4 text-slate-400" /></button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <input required placeholder="Full Name*" value={workerForm.name} onChange={(e) => setWorkerForm({ ...workerForm, name: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+              <input required placeholder="Phone Number*" value={workerForm.phone} onChange={(e) => setWorkerForm({ ...workerForm, phone: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+              <input placeholder="Skills (e.g. Boat, First Aid)" value={workerForm.skills} onChange={(e) => setWorkerForm({ ...workerForm, skills: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 bg-white" />
+            </div>
+            <AddressSelector value={workerAddr} onChange={setWorkerAddr} mode="form" showHouseAddress={false} compact />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowAddWorker(false)} className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-white">Cancel</button>
+              <button type="submit" className="px-4 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold">Save Worker</button>
+            </div>
+          </form>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
           {volunteers.map((v) => (
-            <div key={v.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+            <div key={v.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-[#0F172A]">{v.name}</span>
-                <span className={`font-bold ${v.verification_status === 'Verified' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                <span className={`font-bold shrink-0 ${v.verification_status === 'Verified' ? 'text-emerald-700' : 'text-amber-700'}`}>
                   <ShieldCheck className="w-3.5 h-3.5 inline mr-0.5" />
-                  {v.verification_status === 'Verified' ? 'Verified' : 'Waiting for Verification'}
+                  {v.verification_status === 'Verified' ? 'Verified' : 'Pending'}
                 </span>
               </div>
               <div className="text-slate-600">{[v.mandal_name, v.district_name || v.assigned_area].filter(Boolean).join(', ')} • {v.phone}</div>
@@ -219,6 +348,26 @@ export const AdminRescuePage: React.FC = () => {
               <div className="pt-1 font-semibold text-slate-800">
                 ● {volunteerAvailabilityLabel(v.availability)} ({v.active_tasks} ongoing / {v.completed_tasks} finished)
               </div>
+              {(canManageWorkers || canVerifyWorkers) && (
+                <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-200/70">
+                  {canVerifyWorkers && (
+                    <button
+                      onClick={() => handleToggleVerify(v)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      {v.verification_status === 'Verified' ? 'Mark Pending' : 'Verify Worker'}
+                    </button>
+                  )}
+                  {canManageWorkers && v.availability !== 'On Task' && (
+                    <button
+                      onClick={() => handleToggleAvailability(v)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      {v.availability === 'Offline' ? 'Set Available' : 'Set Offline'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>

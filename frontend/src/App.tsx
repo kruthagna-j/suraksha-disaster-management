@@ -10,7 +10,9 @@ import { AdminOverviewPage } from './pages/AdminOverviewPage';
 import { AdminAlertsPage } from './pages/AdminAlertsPage';
 import { AdminPeoplePage } from './pages/AdminPeoplePage';
 import { AdminRescuePage } from './pages/AdminRescuePage';
+import { AdminSheltersPage } from './pages/AdminSheltersPage';
 import { AdminMapPage } from './pages/AdminMapPage';
+import { AdminSettingsPage } from './pages/AdminSettingsPage';
 
 export function App() {
   return (
@@ -30,7 +32,9 @@ export function App() {
             <Route path="alerts" element={<AdminAlertsPage />} />
             <Route path="people" element={<AdminPeoplePage />} />
             <Route path="rescue" element={<AdminRescuePage />} />
+            <Route path="shelters" element={<AdminSheltersPage />} />
             <Route path="map" element={<AdminMapPage />} />
+            <Route path="settings" element={<AdminSettingsPage />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Route>
 

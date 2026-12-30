@@ -89,6 +89,12 @@ export const UI_COPY: Record<Lang, Record<string, string>> = {
     showVolunteerQr: 'Show this QR code to a volunteer who has phone signal, or tap Send as Text Message below.',
     clearBtn: 'Clear',
     lgdAttribution: 'Administrative location list source: Local Government Directory (LGD), Government of India',
+    registerFamilyBtn: 'Register Your Family & Get a Family ID',
+    checkStatusTitle: 'Check Status of Your Report or Request',
+    checkStatusPlaceholder: 'Enter ID (e.g., REP-301, HH-101, CALL-501)',
+    checkStatusBtn: 'Check Status',
+    printPosterBtn: 'Print Village Help Poster',
+    allClearTitle: 'All Clear — Recent Warning Ended',
   },
   Telugu: {
     brandSub: 'అత్యవసర హెచ్చరికలు & కుటుంబ భద్రత',
@@ -172,6 +178,12 @@ export const UI_COPY: Record<Lang, Record<string, string>> = {
     showVolunteerQr: 'సిగ్నల్ ఉన్న వాలంటీర్‌కు ఈ QR కోడ్ చూపించండి లేదా క్రింద SMS బటన్ నొక్కండి.',
     clearBtn: 'తొలగించు',
     lgdAttribution: 'ప్రదేశాల జాబితా మూలం: లోకల్ గవర్నమెంట్ డైరెక్టరీ (LGD), భారత ప్రభుత్వం',
+    registerFamilyBtn: 'మీ కుటుంబాన్ని నమోదు చేసి కుటుంబ ID పొందండి',
+    checkStatusTitle: 'మీ నివేదిక లేదా అభ్యర్థన స్థితిని చూడండి',
+    checkStatusPlaceholder: 'ID నమోదు చేయండి (ఉదా: REP-301, HH-101)',
+    checkStatusBtn: 'స్థితిని చూడండి',
+    printPosterBtn: 'గ్రామ సహాయ పోస్టర్ ప్రింట్ చేయండి',
+    allClearTitle: 'ప్రమాదం తొలగింది — హెచ్చరిక ముగిసింది',
   },
   Hindi: {
     brandSub: 'आपातकालीन चेतावनियाँ और परिवार की सुरक्षा',
@@ -255,6 +267,12 @@ export const UI_COPY: Record<Lang, Record<string, string>> = {
     showVolunteerQr: 'सिग्नल वाले स्वयंसेवक को यह QR कोड दिखाएँ या नीचे SMS बटन दबाएँ।',
     clearBtn: 'साफ़ करें',
     lgdAttribution: 'स्थान सूची स्रोत: लोकल गवर्नमेंट डायरेक्टरी (LGD), भारत सरकार',
+    registerFamilyBtn: 'अपना परिवार दर्ज करें और परिवार ID पाएँ',
+    checkStatusTitle: 'अपनी रिपोर्ट या अनुरोध की स्थिति जाँचें',
+    checkStatusPlaceholder: 'ID लिखें (जैसे: REP-301, HH-101)',
+    checkStatusBtn: 'स्थिति देखें',
+    printPosterBtn: 'गाँव सहायता पोस्टर प्रिंट करें',
+    allClearTitle: 'ख़तरा टला — हाल की चेतावनी समाप्त',
   },
 };
 
