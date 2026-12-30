@@ -164,6 +164,7 @@ export const api = {
 
   // Protected Officer Endpoints
   resetSampleData: () => request<any>('/demo/reset', { method: 'POST' }, true),
+  clearAllCases: () => request<any>('/admin/clear-all-cases', { method: 'POST' }, true),
   getOverview: (params?: { district_code?: string; mandal_code?: string; village_code?: string }) =>
     request<any>(`/dashboard/overview${buildQuery(params || {})}`, {}, true),
 

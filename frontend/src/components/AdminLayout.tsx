@@ -57,15 +57,39 @@ export const AdminLayout: React.FC = () => {
     navigate('/');
   };
 
+  const handleClearCases = async () => {
+    if (
+      !window.confirm(
+        'Remove all families, public reports, warnings, calls, and visits? Officer logins and official Telangana locations will stay.'
+      )
+    )
+      return;
+    setResetting(true);
+    try {
+      await api.clearAllCases();
+      notify('success', 'All remaining cases were removed.');
+      triggerRefresh();
+    } catch (err: any) {
+      notify('error', err.message || 'Could not clear cases.');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   const handleReset = async () => {
-    if (!window.confirm('Restore sample families, warnings, and calls back to starting values?')) return;
+    if (
+      !window.confirm(
+        'WARNING: This will ERASE all real reports and families you added and replace them with sample records. Continue?'
+      )
+    )
+      return;
     setResetting(true);
     try {
       await api.resetSampleData();
-      notify('success', 'Sample data restored.');
+      notify('success', 'Sample records loaded.');
       triggerRefresh();
     } catch (err: any) {
-      notify('error', err.message || 'Could not reset sample data.');
+      notify('error', err.message || 'Could not load sample records.');
     } finally {
       setResetting(false);
     }
@@ -136,12 +160,20 @@ export const AdminLayout: React.FC = () => {
             <ExternalLink className="w-3.5 h-3.5" /> Open Family Home Screen
           </Link>
           <button
+            onClick={handleClearCases}
+            disabled={resetting}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-amber-300/40 text-xs font-semibold text-amber-200 hover:text-white hover:bg-amber-500/20 transition"
+          >
+            <X className="w-3.5 h-3.5" />
+            Clear All Cases
+          </button>
+          <button
             onClick={handleReset}
             disabled={resetting}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-white/15 text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition"
           >
             <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
-            {resetting ? 'Restoring...' : 'Restore Sample Records'}
+            {resetting ? 'Working...' : 'Load Sample Records'}
           </button>
           <div className="pt-2 border-t border-white/10 px-1">
             <div className="text-xs font-bold truncate">{official.full_name}</div>

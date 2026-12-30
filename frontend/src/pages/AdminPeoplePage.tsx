@@ -30,9 +30,9 @@ export const AdminPeoplePage: React.FC = () => {
   const { selectedDistrictCode } = useOutletContext<{ selectedDistrictCode: string }>();
   const { refreshTick, triggerRefresh, notify } = useApp();
   const [params, setParams] = useSearchParams();
-  const initialTab = (params.get('tab') as Tab) || 'priority';
+  const initialTab = (params.get('tab') as Tab) || 'incoming';
   const [tab, setTab] = useState<Tab>(
-    ['priority', 'incoming', 'households'].includes(initialTab) ? initialTab : 'priority'
+    ['priority', 'incoming', 'households'].includes(initialTab) ? initialTab : 'incoming'
   );
 
   const [priorities, setPriorities] = useState<any[]>([]);
@@ -92,37 +92,42 @@ export const AdminPeoplePage: React.FC = () => {
   const activeDistrict = filterLoc.district_code || selectedDistrictCode || undefined;
 
   useEffect(() => {
-    Promise.all([
-      api.getAIOverview({
-        state_code: filterLoc.state_code || undefined,
-        district_code: activeDistrict,
-        mandal_code: filterLoc.mandal_code || undefined,
-        village_code: filterLoc.village_code || undefined,
-      }),
-      api.getHouseholds({
-        state_code: filterLoc.state_code || undefined,
-        district_code: activeDistrict,
-        mandal_code: filterLoc.mandal_code || undefined,
-        village_code: filterLoc.village_code || undefined,
-        search,
-      }),
-      api.getOfflinePackets(),
-      api.getHelplineCalls(),
-      api.getVolunteers(),
-    ])
-      .then(([aiRes, hhRes, pktRes, callRes, volRes]) => {
-        setPriorities(aiRes.household_priorities || []);
-        setReports(aiRes.classified_reports || []);
-        setHouseholds(hhRes.households || []);
-        setPackets(pktRes.packets || []);
-        setCalls(callRes.calls || []);
-        const verified = (volRes.volunteers || []).filter((v: any) => v.verification_status === 'Verified');
-        setVolunteers(verified);
-        if (verified.length > 0 && !verified.some((v: any) => v.id === selectedVolId)) {
-          setSelectedVolId(verified[0].id);
-        }
-      })
-      .catch((err) => notify('error', err.message));
+    const loadAll = () =>
+      Promise.all([
+        api.getAIOverview({
+          state_code: filterLoc.state_code || undefined,
+          district_code: activeDistrict,
+          mandal_code: filterLoc.mandal_code || undefined,
+          village_code: filterLoc.village_code || undefined,
+        }),
+        api.getHouseholds({
+          state_code: filterLoc.state_code || undefined,
+          district_code: activeDistrict,
+          mandal_code: filterLoc.mandal_code || undefined,
+          village_code: filterLoc.village_code || undefined,
+          search,
+        }),
+        api.getOfflinePackets(),
+        api.getHelplineCalls(),
+        api.getVolunteers(),
+      ])
+        .then(([aiRes, hhRes, pktRes, callRes, volRes]) => {
+          setPriorities(aiRes.household_priorities || []);
+          setReports(aiRes.classified_reports || []);
+          setHouseholds(hhRes.households || []);
+          setPackets(pktRes.packets || []);
+          setCalls(callRes.calls || []);
+          const verified = (volRes.volunteers || []).filter((v: any) => v.verification_status === 'Verified');
+          setVolunteers(verified);
+          if (verified.length > 0 && !verified.some((v: any) => v.id === selectedVolId)) {
+            setSelectedVolId(verified[0].id);
+          }
+        })
+        .catch((err) => notify('error', err.message));
+
+    loadAll();
+    const timer = window.setInterval(loadAll, 15000);
+    return () => window.clearInterval(timer);
   }, [
     filterLoc.state_code,
     activeDistrict,
@@ -501,9 +506,12 @@ export const AdminPeoplePage: React.FC = () => {
                       </span>
                     )}
                   </div>
+                  {r.house_address && (
+                    <div className="font-semibold text-slate-700">House Address: {r.house_address}</div>
+                  )}
                   <p className="text-sm text-slate-800">{r.description}</p>
                   <div className="text-[11px] text-slate-500">
-                    Reported by {r.reporter_name} • Review status: <strong>{r.verification_status === 'Pending' ? 'Waiting for Officer Check' : r.verification_status}</strong>
+                    Reported by {r.reporter_name}{r.phone ? ` (${r.phone})` : ''} • {r.created_at} • Review status: <strong>{r.verification_status === 'Pending' ? 'Waiting for Officer Check' : r.verification_status}</strong>
                   </div>
                 </div>
                 {r.verification_status === 'Pending' && (

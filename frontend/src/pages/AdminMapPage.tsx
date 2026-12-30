@@ -32,7 +32,7 @@ export const AdminMapPage: React.FC = () => {
 
   const [data, setData] = useState<any>(null);
   const [selected, setSelected] = useState<{ kind: string; item: any } | null>(null);
-  const [layers, setLayers] = useState({ families: true, workers: true, shelters: true, emergencies: true });
+  const [layers, setLayers] = useState({ families: true, reports: true, workers: true, shelters: true, emergencies: true });
 
   useEffect(() => {
     api
@@ -66,6 +66,14 @@ export const AdminMapPage: React.FC = () => {
         L.marker([h.lat, h.lng], { icon: makeDot(STATUS_COLORS[h.response_status] || '#2563EB', 'F', 21) })
           .on('click', () => setSelected({ kind: 'Family', item: h }))
           .bindTooltip(`${h.head_name} — ${householdStatusShort(h.response_status)}`)
+          .addTo(g);
+      });
+    }
+    if (layers.reports) {
+      (data.reports || []).forEach((r: any) => {
+        L.marker([r.lat, r.lng], { icon: makeDot('#7E22CE', 'P', 22) })
+          .on('click', () => setSelected({ kind: 'Emergency Report from the Public', item: r }))
+          .bindTooltip(`Public Report: ${r.village_name || r.village} (${r.reporter_name})`)
           .addTo(g);
       });
     }
@@ -107,6 +115,7 @@ export const AdminMapPage: React.FC = () => {
           {(
             [
               ['families', 'Families'],
+              ['reports', 'Public Reports'],
               ['workers', 'Rescue Workers'],
               ['shelters', 'Safe Shelters'],
               ['emergencies', 'Reported Emergency Locations'],
@@ -153,6 +162,18 @@ export const AdminMapPage: React.FC = () => {
                   )}
                 </>
               )}
+              {selected.kind === 'Emergency Report from the Public' && (
+                <>
+                  <h3 className="text-base font-extrabold text-[#0F172A]">{selected.item.report_code} • {selected.item.reported_category || selected.item.ai_suggested_category}</h3>
+                  <SeverityBadge severity={selected.item.ai_severity} />
+                  {selected.item.house_address && <p className="text-slate-800 font-medium">{selected.item.house_address}</p>}
+                  <p className="text-slate-600">
+                    {[selected.item.village_name || selected.item.village, selected.item.mandal_name, selected.item.district_name].filter(Boolean).join(', ')}
+                  </p>
+                  <p className="text-slate-800">{selected.item.description}</p>
+                  <p className="text-slate-500">Reported by {selected.item.reporter_name} {selected.item.phone ? `(${selected.item.phone})` : ''}</p>
+                </>
+              )}
               {selected.kind === 'Assigned Rescue Worker' && (
                 <>
                   <h3 className="text-base font-extrabold text-[#0F172A]">{selected.item.name}</h3>
@@ -182,6 +203,7 @@ export const AdminMapPage: React.FC = () => {
                 <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-red-600 shrink-0" /> Red: Requested Emergency Help</div>
                 <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-amber-500 shrink-0" /> Amber: Has Not Responded</div>
                 <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-blue-600 shrink-0" /> Blue: Waiting to Confirm Safety</div>
+                <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-purple-700 shrink-0" /> Purple (P): Public Emergency Report</div>
                 <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-teal-600 shrink-0" /> Teal: Assigned Rescue Worker</div>
                 <div className="flex items-center gap-2"><span className="w-3 h-3 rounded-full bg-[#0F2942] shrink-0" /> Dark Blue: Safe Shelter</div>
               </div>

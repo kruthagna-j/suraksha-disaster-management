@@ -61,17 +61,35 @@ def ensure_official_accounts() -> None:
                 )
 
 
+def clear_all_cases() -> None:
+    """Remove all family, report, warning, call, relay, visit, and emergency location records.
+    Preserves official LGD location data, officer login accounts, active sessions, and rescue workers.
+    """
+    init_db()
+    with db_session() as conn:
+        for t in [
+            "helpline_calls",
+            "offline_packets",
+            "notification_logs",
+            "volunteer_tasks",
+            "household_responses",
+            "citizen_reports",
+            "disaster_alerts",
+            "incident_locations",
+            "households",
+        ]:
+            conn.execute(f"DELETE FROM {t};")
+            conn.execute("DELETE FROM sqlite_sequence WHERE name = ?;", (t,))
+
+
 def reset_and_seed_demo() -> None:
     init_db()
     ensure_lgd_loaded()
     now = datetime.now()
 
-    # Every seeded record uses GENUINE Telangana LGD codes verified from
-    # Local Government Directory (LGD), Government of India (State Code 36).
+    # Preserve auth_sessions & official_accounts so resetting sample records never logs the officer out.
     with db_session() as conn:
         tables = [
-            "auth_sessions",
-            "official_accounts",
             "helpline_calls",
             "offline_packets",
             "notification_logs",

@@ -51,7 +51,7 @@ from app.ai_engine import (
     generate_ai_insights,
     is_external_ai_configured,
 )
-from app.seed import reset_and_seed_demo, ensure_official_accounts
+from app.seed import reset_and_seed_demo, clear_all_cases, ensure_official_accounts
 
 app = FastAPI(
     title="SURAKSHA API",
@@ -114,12 +114,7 @@ def _hydrate_admin(
 def on_startup() -> None:
     init_db()
     ensure_lgd_loaded()
-    with db_session() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM households").fetchone()[0]
-    if count == 0:
-        reset_and_seed_demo()
-    else:
-        ensure_official_accounts()
+    ensure_official_accounts()
 
 
 @app.get("/api/health")
@@ -720,6 +715,16 @@ def sync_offline_packets(payload: OfflineRelaySyncInput):
 def reset_demo(official: Dict[str, Any] = Depends(require_official)):
     reset_and_seed_demo()
     return {"status": "reset", "message": "Sample records restored.", "timestamp": _now_str()}
+
+
+@app.post("/api/admin/clear-all-cases")
+def api_clear_all_cases(official: Dict[str, Any] = Depends(require_official)):
+    clear_all_cases()
+    return {
+        "status": "cleared",
+        "message": "All cases, warnings, calls, and sample families were removed. Officer accounts and official Telangana locations are kept.",
+        "timestamp": _now_str(),
+    }
 
 
 # ---------------- VOLUNTEER MESSAGES & HELPLINE CALLS (OFFICERS ONLY) ----------------
@@ -1442,29 +1447,38 @@ def get_map_data(
         hh_q = "SELECT * FROM households WHERE 1=1"
         loc_q = "SELECT * FROM incident_locations WHERE 1=1"
         vol_q = "SELECT * FROM volunteers WHERE 1=1"
+        rep_q = "SELECT * FROM citizen_reports WHERE 1=1"
         params_hh: List[Any] = []
         params_loc: List[Any] = []
         params_vol: List[Any] = []
+        params_rep: List[Any] = []
 
         if district_code:
             hh_q += " AND district_code = ?"
             loc_q += " AND district_code = ?"
             vol_q += " AND district_code = ?"
+            rep_q += " AND district_code = ?"
             params_hh.append(district_code)
             params_loc.append(district_code)
             params_vol.append(district_code)
+            params_rep.append(district_code)
         if mandal_code:
             hh_q += " AND mandal_code = ?"
+            rep_q += " AND mandal_code = ?"
             params_hh.append(mandal_code)
+            params_rep.append(mandal_code)
         if village_code:
             hh_q += " AND village_code = ?"
+            rep_q += " AND village_code = ?"
             params_hh.append(village_code)
+            params_rep.append(village_code)
 
         return {
             "center": {"lat": 17.65, "lng": 79.45},
             "households": [_format_household(r) for r in conn.execute(hh_q, params_hh).fetchall()],
             "locations": [dict(r) for r in conn.execute(loc_q, params_loc).fetchall()],
             "volunteers": [dict(r) for r in conn.execute(vol_q, params_vol).fetchall()],
+            "reports": [dict(r) for r in conn.execute(rep_q + " ORDER BY id DESC", params_rep).fetchall()],
         }
 
 
@@ -1541,6 +1555,7 @@ def get_dashboard_overview(
                 "confirmed_safe": sum(1 for h in households if h["response_status"] == "Confirmed Safe"),
                 "not_yet_contacted": sum(1 for h in households if h["response_status"] == "Not Yet Contacted"),
                 "total_households": len(households),
+                "total_reports": len(reports),
                 "pending_reports": sum(1 for r in reports if r["verification_status"] == "Pending"),
                 "offline_relay_count": len(offline_pkts),
                 "helpline_call_count": len(calls),
@@ -1549,6 +1564,7 @@ def get_dashboard_overview(
                 ),
             },
             "recent_alerts": alerts[:4],
+            "recent_reports": reports[:12],
             "response_by_village": list(by_district.values()),
             "top_priorities": priorities[:4],
             "recent_offline_packets": offline_pkts[:4],
