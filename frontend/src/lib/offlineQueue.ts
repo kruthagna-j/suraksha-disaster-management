@@ -1,9 +1,9 @@
 /**
- * SURAKSHA Offline SOS Queue & Store-and-Forward Relay Protocol (SRK1)
+ * SURAKSHA Offline Message Queue & Store-and-Forward Volunteer Relay (SRK1)
  *
- * Allows villagers with NO INTERNET (or passing volunteers carrying QR/codes
- * from zero-signal zones) to queue, encode, verify, scan, and auto-sync SOS
- * alerts the moment ANY device reaches signal.
+ * When a phone has no internet, safety updates and emergency help requests
+ * are saved on the phone and packed into a short checksummed code (SRK1|)
+ * that fits in one text message (SMS) and a small QR code.
  */
 
 export interface OfflinePacket {
@@ -11,8 +11,17 @@ export interface OfflinePacket {
   sender_name: string;
   household_code: string;
   phone: string;
+  state_code: string;
+  state_name: string;
+  district_code: string;
+  district_name: string;
+  mandal_code: string;
+  mandal_name: string;
+  village_code: string;
+  village_name: string;
   village: string;
   area: string;
+  house_address: string;
   lat: number;
   lng: number;
   signal_status: 'Confirmed Safe' | 'Assistance Required' | 'Hazard Report';
@@ -26,20 +35,13 @@ export interface OfflinePacket {
   sync_state: 'pending' | 'synced';
 }
 
-const STORAGE_KEY = 'suraksha_offline_outbox_v2';
+const STORAGE_KEY = 'suraksha_offline_outbox_v3';
 const SIM_OFFLINE_KEY = 'suraksha_simulate_offline';
-const FEED_CACHE_KEY = 'suraksha_cached_public_feed_v2';
+const FEED_CACHE_KEY = 'suraksha_cached_public_feed_v3';
 const DB_NAME = 'suraksha_offline_db';
 const STORE_NAME = 'outbox';
 
-export const VILLAGE_META: Record<string, { area: string; lat: number; lng: number }> = {
-  Kaveripuram: { area: 'Coastal Delta Zone', lat: 16.512, lng: 81.521 },
-  Narsapur: { area: 'Coastal Delta Zone', lat: 16.44, lng: 81.696 },
-  Amalapuram: { area: 'Godavari Basin', lat: 16.58, lng: 82.008 },
-  Rajahmundry: { area: 'Inland Plains', lat: 17.001, lng: 81.782 },
-};
-
-// Simple deterministic CRC-16-like checksum (4 hex chars) to catch typos in relayed codes
+// CRC-16-CCITT checksum (4 hex characters) to catch typing errors in relayed codes
 export function computeChecksum(raw: string): string {
   let crc = 0xffff;
   for (let i = 0; i < raw.length; i++) {
@@ -63,8 +65,8 @@ function sanitizeField(val: string, maxLen = 64): string {
 }
 
 /**
- * Compact SRK1 wire format (fits inside a single 160-char SMS AND a small QR code!):
- * SRK1|<id>|<H|S|R>|<hhCode>|<village>|<name>|<phone>|<need>|<msg>|<ts>|<CRC4>
+ * Compact SRK1 wire format (fits inside a single 160-character SMS and a small QR code):
+ * SRK1|<id>|<H|S|R>|<familyCode>|<villageName>|<name>|<phone>|<need>|<msg>|<ts>|<CRC4>
  */
 export function encodeRelayPacket(pkt: OfflinePacket): string {
   const flag =
@@ -73,16 +75,18 @@ export function encodeRelayPacket(pkt: OfflinePacket): string {
       : pkt.signal_status === 'Confirmed Safe'
       ? 'S'
       : 'R';
+  const loc = sanitizeField(pkt.village_name || pkt.village || pkt.district_name, 20);
+  const noteOrAddr = sanitizeField(pkt.message || pkt.house_address, 42);
   const body = [
     'SRK1',
-    sanitizeField(pkt.packet_id, 16),
+    sanitizeField(pkt.packet_id, 14),
     flag,
     sanitizeField(pkt.household_code, 12),
-    sanitizeField(pkt.village, 18),
-    sanitizeField(pkt.sender_name, 24),
-    sanitizeField(pkt.phone, 15),
-    sanitizeField(pkt.need_tag, 18),
-    sanitizeField(pkt.message, 45),
+    loc,
+    sanitizeField(pkt.sender_name, 22),
+    sanitizeField(pkt.phone, 14),
+    sanitizeField(pkt.need_tag, 16),
+    noteOrAddr,
     sanitizeField(pkt.origin_created_at, 19),
   ].join('|');
   const crc = computeChecksum(body);
@@ -91,15 +95,15 @@ export function encodeRelayPacket(pkt: OfflinePacket): string {
 
 export function decodeRelayPacket(
   rawInput: string,
-  relayCarrierName = 'Community Volunteer'
+  relayCarrierName = 'Volunteer'
 ): { packet: OfflinePacket | null; error: string } {
   const trimmed = rawInput.trim();
   if (!trimmed.startsWith('SRK1|')) {
-    return { packet: null, error: 'Invalid code. Must start with SRK1|' };
+    return { packet: null, error: 'This code is not valid. It must start with SRK1|' };
   }
   const parts = trimmed.split('|');
   if (parts.length !== 11) {
-    return { packet: null, error: 'Incomplete packet. Expected 11 fields separated by |.' };
+    return { packet: null, error: 'This code is incomplete. Please copy or scan the full emergency code.' };
   }
   const body = parts.slice(0, 10).join('|');
   const providedCrc = parts[10].toUpperCase();
@@ -107,33 +111,40 @@ export function decodeRelayPacket(
   if (providedCrc !== expectedCrc) {
     return {
       packet: null,
-      error: `Checksum mismatch (got ${providedCrc}, expected ${expectedCrc}). Please re-scan or check for typos.`,
+      error: `This code has a typing or scanning mistake (check code ${providedCrc} did not match ${expectedCrc}). Please scan or copy it again.`,
     };
   }
 
   const [, packet_id, flag, household_code, villageRaw, sender_name, phone, need_tag, message, ts] = parts;
-  const village = VILLAGE_META[villageRaw] ? villageRaw : villageRaw || 'Kaveripuram';
-  const meta = VILLAGE_META[village] || VILLAGE_META.Kaveripuram;
   const signal_status: OfflinePacket['signal_status'] =
     flag === 'H' ? 'Assistance Required' : flag === 'S' ? 'Confirmed Safe' : 'Hazard Report';
 
-  const carrier = sanitizeField(relayCarrierName, 32) || 'Relay Phone';
+  const carrier = sanitizeField(relayCarrierName, 32) || 'Volunteer';
 
   return {
     packet: {
       packet_id,
-      sender_name: sender_name || 'Village Resident',
+      sender_name: sender_name || 'Family Member',
       household_code: household_code.toUpperCase(),
       phone,
-      village,
-      area: meta.area,
-      lat: meta.lat,
-      lng: meta.lng,
+      state_code: '36',
+      state_name: 'Telangana',
+      district_code: '',
+      district_name: '',
+      mandal_code: '',
+      mandal_name: '',
+      village_code: '',
+      village_name: villageRaw || '',
+      village: villageRaw || '',
+      area: '',
+      house_address: '',
+      lat: 0,
+      lng: 0,
       signal_status,
       need_tag,
       message,
       channel: 'Offline Mesh Relay',
-      hop_path: `${sender_name || 'Resident'} (QR/Code) -> ${carrier} -> Control Room`,
+      hop_path: `${sender_name || 'Family'} (QR/Code) -> ${carrier} -> Emergency Desk`,
       relayed_by: carrier,
       checksum: providedCrc,
       origin_created_at: ts || new Date().toISOString().slice(0, 19).replace('T', ' '),
@@ -152,13 +163,20 @@ export function createOfflinePacket(input: {
   sender_name: string;
   household_code?: string;
   phone?: string;
-  village: string;
+  state_code?: string;
+  state_name?: string;
+  district_code?: string;
+  district_name?: string;
+  mandal_code?: string;
+  mandal_name?: string;
+  village_code?: string;
+  village_name?: string;
+  house_address?: string;
   signal_status: OfflinePacket['signal_status'];
   need_tag?: string;
   message?: string;
   channel?: OfflinePacket['channel'];
 }): OfflinePacket {
-  const meta = VILLAGE_META[input.village] || VILLAGE_META.Kaveripuram;
   const now = new Date();
   const ts = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
     now.getDate()
@@ -166,20 +184,32 @@ export function createOfflinePacket(input: {
     now.getMinutes()
   ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
+  const villageName = sanitizeField(input.village_name || '', 80);
+  const districtName = sanitizeField(input.district_name || '', 80);
+
   const draft: OfflinePacket = {
     packet_id: generatePacketId(),
-    sender_name: sanitizeField(input.sender_name || 'Village Resident', 40),
+    sender_name: sanitizeField(input.sender_name || 'Family Member', 40),
     household_code: (input.household_code || '').trim().toUpperCase(),
     phone: sanitizeField(input.phone || '', 20),
-    village: input.village || 'Kaveripuram',
-    area: meta.area,
-    lat: meta.lat,
-    lng: meta.lng,
+    state_code: input.state_code || '36',
+    state_name: input.state_name || 'Telangana',
+    district_code: input.district_code || '',
+    district_name: districtName,
+    mandal_code: input.mandal_code || '',
+    mandal_name: sanitizeField(input.mandal_name || '', 80),
+    village_code: input.village_code || '',
+    village_name: villageName,
+    village: villageName || districtName,
+    area: districtName,
+    house_address: sanitizeField(input.house_address || '', 200),
+    lat: 0,
+    lng: 0,
     signal_status: input.signal_status,
     need_tag: sanitizeField(input.need_tag || '', 40),
     message: sanitizeField(input.message || '', 120),
     channel: input.channel || 'Offline Queue',
-    hop_path: `${input.sender_name || 'Device'} (Offline Outbox) -> Authority Server`,
+    hop_path: `${input.sender_name || 'Family Phone'} (Saved Offline) -> Emergency Desk`,
     relayed_by: '',
     checksum: '',
     origin_created_at: ts,
@@ -190,7 +220,6 @@ export function createOfflinePacket(input: {
   return draft;
 }
 
-// IndexedDB helper (mirrored cleanly to localStorage so reads are instant and resilient)
 function openIDB(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') return resolve(null);
@@ -238,7 +267,7 @@ export function saveOutbox(packets: OfflinePacket[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(packets));
   } catch {
-    // ignore quota issues
+    // ignore storage limits
   }
   mirrorToIDB(packets);
   window.dispatchEvent(new CustomEvent('suraksha-outbox-updated'));
@@ -314,8 +343,17 @@ export async function syncPendingPackets(): Promise<{ synced: number; failed: bo
           sender_name: p.sender_name,
           household_code: p.household_code,
           phone: p.phone,
-          village: p.village,
-          area: p.area,
+          state_code: p.state_code,
+          state_name: p.state_name,
+          district_code: p.district_code,
+          district_name: p.district_name,
+          mandal_code: p.mandal_code,
+          mandal_name: p.mandal_name,
+          village_code: p.village_code,
+          village_name: p.village_name,
+          village: p.village_name || p.village,
+          area: p.district_name || p.area,
+          house_address: p.house_address,
           lat: p.lat,
           lng: p.lng,
           signal_status: p.signal_status,

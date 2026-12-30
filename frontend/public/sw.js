@@ -1,5 +1,5 @@
 /* SURAKSHA Offline-First Service Worker */
-const CACHE_NAME = 'suraksha-offline-v2';
+const CACHE_NAME = 'suraksha-offline-v3';
 const SHELL_URLS = ['/', '/offline-help', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -22,8 +22,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Cache public read-only feed using Network-First strategy so last known alerts stay visible offline
-  if (url.pathname === '/api/public/feed') {
+  // Cache public read-only feed and official LGD administrative lists (Network-First)
+  if (url.pathname === '/api/public/feed' || url.pathname.startsWith('/api/locations/')) {
     event.respondWith(
       fetch(request)
         .then((res) => {
@@ -38,10 +38,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never cache other API calls (auth, admin, private data)
+  // Never cache private officer APIs
   if (url.pathname.startsWith('/api/')) return;
 
-  // Same-origin static assets & SPA navigation: Cache-First / Network fallback with offline shell fallback
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.match(request).then((cached) => {

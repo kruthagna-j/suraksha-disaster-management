@@ -13,17 +13,17 @@ export const QrCodeSvg: React.FC<Props> = ({ value, size = 188, className = '' }
       const matrix = generateQrMatrix(value);
       return { ok: true as const, ...qrToSvgPath(matrix) };
     } catch (err: any) {
-      return { ok: false as const, error: err?.message || 'Payload too long' };
+      return { ok: false as const, error: err?.message || 'Message is too long' };
     }
   }, [value]);
 
   if (!rendered.ok) {
     return (
       <div
-        className={`flex items-center justify-center bg-slate-100 border border-slate-200 rounded-xl p-3 text-xs text-slate-500 text-center ${className}`}
+        className={`flex items-center justify-center bg-slate-100 border border-slate-200 rounded-xl p-3 text-xs text-slate-600 text-center ${className}`}
         style={{ width: size, height: size }}
       >
-        Code too long for compact QR — copy the text packet or shorten note.
+        This message is too long for a QR code. Shorten your note or copy the emergency code below.
       </div>
     );
   }
@@ -40,7 +40,7 @@ export const QrCodeSvg: React.FC<Props> = ({ value, size = 188, className = '' }
       shapeRendering="crispEdges"
       className={`bg-white rounded-xl border border-slate-200 ${className}`}
       role="img"
-      aria-label="Offline SOS Relay QR Code"
+      aria-label="QR code to send an emergency message through a volunteer"
     >
       <rect x={-quiet} y={-quiet} width={viewSize} height={viewSize} fill="#ffffff" />
       <path d={rendered.path} fill="#0F172A" />

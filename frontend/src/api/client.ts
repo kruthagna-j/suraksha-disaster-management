@@ -45,14 +45,14 @@ async function request<T>(path: string, options: RequestInit = {}, auth = false)
     if (res.status === 401 && auth) {
       window.dispatchEvent(new CustomEvent('suraksha-auth-expired'));
     }
-    let message = `Request failed (${res.status})`;
+    let message = `Could not complete the request (${res.status}). Please try again.`;
     try {
       const data = await res.json();
       if (data?.detail) {
         message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
       }
     } catch {
-      // ignore json error
+      // ignore json parse failure
     }
     throw new Error(message);
   }
@@ -60,25 +60,75 @@ async function request<T>(path: string, options: RequestInit = {}, auth = false)
   return res.json() as Promise<T>;
 }
 
+function buildQuery(params: Record<string, string | undefined>): string {
+  const q = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v && v !== 'All' && v !== 'All Districts' && v !== 'All Areas') q.set(k, v);
+  });
+  const qs = q.toString();
+  return qs ? `?${qs}` : '';
+}
+
 export const api = {
-  // Public citizen endpoints (no login required)
+  // Authoritative LGD Administrative Locations (public read-only)
+  getLocationsMeta: () => request<any>('/locations/meta'),
+  getStates: (q?: string) => request<{ states: any[] }>(`/locations/states${buildQuery({ q })}`),
+  getDistricts: (state_code: string, q?: string) =>
+    request<{ districts: any[] }>(`/locations/districts${buildQuery({ state_code, q })}`),
+  getMandals: (district_code: string, q?: string) =>
+    request<{ mandals: any[] }>(`/locations/mandals${buildQuery({ district_code, q })}`),
+  getVillages: (subdistrict_code: string, q?: string) =>
+    request<{ villages: any[]; data_available: boolean; message: string }>(
+      `/locations/villages${buildQuery({ subdistrict_code, q })}`
+    ),
+
+  // Public Citizen Endpoints (no login needed)
   getPublicFeed: () => request<any>('/public/feed'),
   publicCheckin: (body: {
     status: 'Confirmed Safe' | 'Assistance Required';
     household_code?: string;
     sender_name?: string;
     phone?: string;
-    village: string;
+    state_code?: string;
+    state_name?: string;
+    district_code?: string;
+    district_name?: string;
+    mandal_code?: string;
+    mandal_name?: string;
+    village_code?: string;
+    village_name?: string;
+    house_address?: string;
     need_tag?: string;
     message?: string;
     channel?: string;
     alert_id?: number | null;
   }) => request<any>('/public/checkin', { method: 'POST', body: JSON.stringify(body) }),
+  publicUpdateFamilyAddress: (body: {
+    household_code: string;
+    phone?: string;
+    head_name?: string;
+    state_code: string;
+    state_name?: string;
+    district_code: string;
+    district_name?: string;
+    mandal_code: string;
+    mandal_name?: string;
+    village_code?: string;
+    village_name?: string;
+    house_address: string;
+  }) => request<any>('/public/family/address', { method: 'PUT', body: JSON.stringify(body) }),
   publicReport: (body: {
     reporter_name: string;
     phone?: string;
-    village: string;
-    area?: string;
+    state_code?: string;
+    state_name?: string;
+    district_code?: string;
+    district_name?: string;
+    mandal_code?: string;
+    mandal_name?: string;
+    village_code?: string;
+    village_name?: string;
+    house_address?: string;
     description: string;
     reported_category?: string;
   }) => request<any>('/public/report', { method: 'POST', body: JSON.stringify(body) }),
@@ -88,14 +138,22 @@ export const api = {
     caller_phone: string;
     caller_name?: string;
     household_code?: string;
-    village: string;
+    state_code?: string;
+    state_name?: string;
+    district_code?: string;
+    district_name?: string;
+    mandal_code?: string;
+    mandal_name?: string;
+    village_code?: string;
+    village_name?: string;
+    house_address?: string;
     helpline_number?: '1077' | '112';
     language: 'English' | 'Telugu' | 'Hindi';
     keypress_choice: '1' | '2' | '3' | '0';
     notes?: string;
   }) => request<any>('/public/ivr-call', { method: 'POST', body: JSON.stringify(body) }),
 
-  // Official authentication
+  // Government Officer Login
   login: (email: string, password: string) =>
     request<{ token: string; expires_at: string; official: OfficialUser }>('/auth/login', {
       method: 'POST',
@@ -104,22 +162,13 @@ export const api = {
   logout: () => request<any>('/auth/logout', { method: 'POST' }, true),
   me: () => request<{ official: OfficialUser }>('/auth/me', {}, true),
 
-  // Official protected endpoints
-  resetDemo: () => request<any>('/demo/reset', { method: 'POST' }, true),
-  getOverview: (area?: string) =>
-    request<any>(
-      `/dashboard/overview${area && area !== 'All Areas' ? `?area=${encodeURIComponent(area)}` : ''}`,
-      {},
-      true
-    ),
+  // Protected Officer Endpoints
+  resetSampleData: () => request<any>('/demo/reset', { method: 'POST' }, true),
+  getOverview: (params?: { district_code?: string; mandal_code?: string; village_code?: string }) =>
+    request<any>(`/dashboard/overview${buildQuery(params || {})}`, {}, true),
 
-  getAlerts: (params?: { area?: string; status?: string }) => {
-    const q = new URLSearchParams();
-    if (params?.area && params.area !== 'All Areas') q.set('area', params.area);
-    if (params?.status && params.status !== 'All') q.set('status', params.status);
-    const qs = q.toString();
-    return request<any>(`/alerts${qs ? `?${qs}` : ''}`, {}, true);
-  },
+  getAlerts: (params?: { district_code?: string; status?: string }) =>
+    request<any>(`/alerts${buildQuery(params || {})}`, {}, true),
   createAlert: (body: any) => request<any>('/alerts', { method: 'POST', body: JSON.stringify(body) }, true),
   transitionAlert: (id: number, target_status: string) =>
     request<any>(`/alerts/${id}/transition`, { method: 'POST', body: JSON.stringify({ target_status }) }, true),
@@ -128,32 +177,29 @@ export const api = {
   translateText: (text: string, target_language: 'English' | 'Telugu' | 'Hindi') =>
     request<any>('/ai/translate', { method: 'POST', body: JSON.stringify({ text, target_language }) }, true),
 
-  getAIOverview: (area?: string) =>
-    request<any>(
-      `/ai/overview${area && area !== 'All Areas' ? `?area=${encodeURIComponent(area)}` : ''}`,
-      {},
-      true
-    ),
-  getHouseholds: (params?: { area?: string; status?: string; search?: string }) => {
-    const q = new URLSearchParams();
-    if (params?.area && params.area !== 'All Areas') q.set('area', params.area);
-    if (params?.status && params.status !== 'All') q.set('status', params.status);
-    if (params?.search) q.set('search', params.search);
-    const qs = q.toString();
-    return request<any>(`/households${qs ? `?${qs}` : ''}`, {}, true);
-  },
+  getAIOverview: (params?: {
+    state_code?: string;
+    district_code?: string;
+    mandal_code?: string;
+    village_code?: string;
+  }) => request<any>(`/ai/overview${buildQuery(params || {})}`, {}, true),
+
+  getHouseholds: (params?: {
+    state_code?: string;
+    district_code?: string;
+    mandal_code?: string;
+    village_code?: string;
+    status?: string;
+    search?: string;
+  }) => request<any>(`/households${buildQuery(params || {})}`, {}, true),
   createHousehold: (body: any) =>
     request<any>('/households', { method: 'POST', body: JSON.stringify(body) }, true),
   updateHousehold: (id: number, body: any) =>
     request<any>(`/households/${id}`, { method: 'PUT', body: JSON.stringify(body) }, true),
   getHouseholdHistory: (id: number) => request<any>(`/households/${id}/history`, {}, true),
 
-  getReports: (area?: string) =>
-    request<any>(
-      `/reports${area && area !== 'All Areas' ? `?area=${encodeURIComponent(area)}` : ''}`,
-      {},
-      true
-    ),
+  getReports: (district_code?: string) =>
+    request<any>(`/reports${buildQuery({ district_code })}`, {}, true),
   verifyReport: (id: number, verification_status: string) =>
     request<any>(`/reports/${id}/verify`, { method: 'PATCH', body: JSON.stringify({ verification_status }) }, true),
 
@@ -165,27 +211,14 @@ export const api = {
   updateHelplineCall: (id: number, status: 'Logged' | 'Callback Completed' | 'Dispatched') =>
     request<any>(`/helpline/calls/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }, true),
 
-  getVolunteers: (area?: string) =>
-    request<any>(
-      `/volunteers${area && area !== 'All Areas' ? `?area=${encodeURIComponent(area)}` : ''}`,
-      {},
-      true
-    ),
-  getTasks: (params?: { area?: string; status?: string }) => {
-    const q = new URLSearchParams();
-    if (params?.area && params.area !== 'All Areas') q.set('area', params.area);
-    if (params?.status && params.status !== 'All') q.set('status', params.status);
-    const qs = q.toString();
-    return request<any>(`/tasks${qs ? `?${qs}` : ''}`, {}, true);
-  },
+  getVolunteers: (district_code?: string) =>
+    request<any>(`/volunteers${buildQuery({ district_code })}`, {}, true),
+  getTasks: (params?: { district_code?: string; status?: string }) =>
+    request<any>(`/tasks${buildQuery(params || {})}`, {}, true),
   createTask: (body: any) => request<any>('/tasks', { method: 'POST', body: JSON.stringify(body) }, true),
   updateTask: (id: number, body: any) =>
     request<any>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, true),
 
-  getMapData: (area?: string) =>
-    request<any>(
-      `/map${area && area !== 'All Areas' ? `?area=${encodeURIComponent(area)}` : ''}`,
-      {},
-      true
-    ),
+  getMapData: (params?: { district_code?: string; mandal_code?: string; village_code?: string }) =>
+    request<any>(`/map${buildQuery(params || {})}`, {}, true),
 };

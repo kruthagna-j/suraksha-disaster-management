@@ -17,17 +17,14 @@ export interface ToastMsg {
 }
 
 interface AppContextValue {
-  // Official auth
   official: OfficialUser | null;
   authLoading: boolean;
   loginOfficial: (email: string, password: string) => Promise<OfficialUser>;
   logoutOfficial: () => Promise<void>;
 
-  // Public language
   lang: Lang;
   setLang: (l: Lang) => void;
 
-  // Connectivity & offline queue
   online: boolean;
   simOffline: boolean;
   toggleSimOffline: () => void;
@@ -35,7 +32,6 @@ interface AppContextValue {
   pendingCount: number;
   syncNow: () => Promise<{ synced: number; failed: boolean; remaining: number }>;
 
-  // Shared refresh & toasts
   refreshTick: number;
   triggerRefresh: () => void;
   toasts: ToastMsg[];
@@ -66,7 +62,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const notify = useCallback((type: ToastMsg['type'], text: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
     setToasts((prev) => [...prev, { id, type, text }]);
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4500);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 5000);
   }, []);
 
   const dismissToast = useCallback((id: number) => {
@@ -84,7 +80,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Validate stored official session on boot
   useEffect(() => {
     const token = getAuthToken();
     if (!token) {
@@ -101,7 +96,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .finally(() => setAuthLoading(false));
   }, []);
 
-  // Handle 401 expiry cleanly
   useEffect(() => {
     const onExpired = () => {
       setAuthToken(null);
@@ -115,13 +109,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const res = await syncPendingPackets();
     setOutbox(loadOutbox());
     if (res.synced > 0) {
-      notify('success', `Synced ${res.synced} queued SOS packet(s) to the Authority Desk.`);
+      notify('success', `Sent ${res.synced} saved emergency message(s) to the emergency desk.`);
       triggerRefresh();
     }
     return res;
   }, [notify, triggerRefresh]);
 
-  // Listen for connectivity changes & outbox updates, auto-syncing when signal returns
   useEffect(() => {
     const updateConn = () => {
       const sim = isSimulatedOffline();
@@ -132,7 +125,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         syncPendingPackets().then((res) => {
           setOutbox(loadOutbox());
           if (res.synced > 0) {
-            notify('success', `Signal restored — ${res.synced} offline alert(s) delivered!`);
+            notify('success', `Internet is back — sent ${res.synced} saved emergency message(s)!`);
             triggerRefresh();
           }
         });
@@ -164,7 +157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const next = !isSimulatedOffline();
     setSimulatedOffline(next);
     if (next) {
-      notify('warning', 'Simulated No-Signal Mode ON — alerts will queue offline.');
+      notify('warning', 'Testing without internet — messages will be saved on this phone until you turn it back on.');
     }
   }, [notify]);
 

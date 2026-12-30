@@ -25,10 +25,50 @@ def db_session():
         conn.close()
 
 
+def _ensure_columns(conn: sqlite3.Connection, table: str, cols: dict) -> None:
+    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for col_name, col_def in cols.items():
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def};")
+
+
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS lgd_states (
+                state_code TEXT PRIMARY KEY,
+                state_name TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS lgd_districts (
+                district_code TEXT PRIMARY KEY,
+                state_code TEXT NOT NULL,
+                district_name TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_lgd_districts_state ON lgd_districts(state_code);
+
+            CREATE TABLE IF NOT EXISTS lgd_subdistricts (
+                subdistrict_code TEXT PRIMARY KEY,
+                district_code TEXT NOT NULL,
+                state_code TEXT NOT NULL,
+                subdistrict_name TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_lgd_subdistricts_district ON lgd_subdistricts(district_code);
+
+            CREATE TABLE IF NOT EXISTS lgd_villages (
+                village_code TEXT PRIMARY KEY,
+                subdistrict_code TEXT NOT NULL,
+                district_code TEXT NOT NULL,
+                state_code TEXT NOT NULL,
+                village_name TEXT NOT NULL,
+                local_name TEXT DEFAULT '',
+                category TEXT DEFAULT '',
+                status TEXT DEFAULT '',
+                census_2011_code TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_lgd_villages_subdistrict ON lgd_villages(subdistrict_code);
+
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -71,6 +111,15 @@ def init_db() -> None:
                 address TEXT NOT NULL,
                 village TEXT NOT NULL,
                 area TEXT NOT NULL,
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
+                village_code TEXT NOT NULL DEFAULT '',
+                village_name TEXT NOT NULL DEFAULT '',
+                house_address TEXT NOT NULL DEFAULT '',
                 phone TEXT NOT NULL,
                 members_count INTEGER NOT NULL DEFAULT 1,
                 vulnerability_indicators TEXT NOT NULL DEFAULT '[]',
@@ -92,6 +141,14 @@ def init_db() -> None:
                 severity TEXT NOT NULL CHECK(severity IN ('Low', 'Medium', 'High')),
                 area TEXT NOT NULL,
                 village TEXT NOT NULL DEFAULT 'All Villages',
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
+                village_code TEXT NOT NULL DEFAULT '',
+                village_name TEXT NOT NULL DEFAULT '',
                 description TEXT NOT NULL,
                 emergency_instructions TEXT NOT NULL,
                 validity_hours INTEGER NOT NULL DEFAULT 24,
@@ -113,6 +170,15 @@ def init_db() -> None:
                 phone TEXT DEFAULT '',
                 village TEXT NOT NULL,
                 area TEXT NOT NULL,
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
+                village_code TEXT NOT NULL DEFAULT '',
+                village_name TEXT NOT NULL DEFAULT '',
+                house_address TEXT NOT NULL DEFAULT '',
                 lat REAL NOT NULL,
                 lng REAL NOT NULL,
                 description TEXT NOT NULL,
@@ -150,6 +216,12 @@ def init_db() -> None:
                 phone TEXT NOT NULL,
                 assigned_area TEXT NOT NULL,
                 village TEXT NOT NULL,
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
                 availability TEXT NOT NULL DEFAULT 'Available'
                     CHECK(availability IN ('Available', 'On Task', 'Offline')),
                 verification_status TEXT NOT NULL DEFAULT 'Verified'
@@ -191,6 +263,14 @@ def init_db() -> None:
                 lng REAL NOT NULL,
                 area TEXT NOT NULL,
                 village TEXT NOT NULL,
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
+                village_code TEXT NOT NULL DEFAULT '',
+                village_name TEXT NOT NULL DEFAULT '',
                 capacity INTEGER DEFAULT 0,
                 occupied INTEGER DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'Active',
@@ -216,13 +296,22 @@ def init_db() -> None:
                 phone TEXT DEFAULT '',
                 village TEXT NOT NULL,
                 area TEXT NOT NULL,
-                lat REAL NOT NULL DEFAULT 16.512,
-                lng REAL NOT NULL DEFAULT 81.524,
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
+                village_code TEXT NOT NULL DEFAULT '',
+                village_name TEXT NOT NULL DEFAULT '',
+                house_address TEXT NOT NULL DEFAULT '',
+                lat REAL NOT NULL DEFAULT 17.3850,
+                lng REAL NOT NULL DEFAULT 78.4867,
                 signal_status TEXT NOT NULL CHECK(signal_status IN ('Confirmed Safe', 'Assistance Required', 'Hazard Report')),
                 need_tag TEXT DEFAULT '',
                 message TEXT DEFAULT '',
                 channel TEXT NOT NULL DEFAULT 'Offline Queue',
-                hop_path TEXT NOT NULL DEFAULT 'Device -> Server',
+                hop_path TEXT NOT NULL DEFAULT 'Phone -> Authority Server',
                 relayed_by TEXT DEFAULT '',
                 checksum TEXT DEFAULT '',
                 origin_created_at TEXT NOT NULL,
@@ -239,6 +328,15 @@ def init_db() -> None:
                 household_code TEXT DEFAULT '',
                 village TEXT NOT NULL,
                 area TEXT NOT NULL,
+                state_code TEXT NOT NULL DEFAULT '36',
+                state_name TEXT NOT NULL DEFAULT 'Telangana',
+                district_code TEXT NOT NULL DEFAULT '',
+                district_name TEXT NOT NULL DEFAULT '',
+                mandal_code TEXT NOT NULL DEFAULT '',
+                mandal_name TEXT NOT NULL DEFAULT '',
+                village_code TEXT NOT NULL DEFAULT '',
+                village_name TEXT NOT NULL DEFAULT '',
+                house_address TEXT NOT NULL DEFAULT '',
                 helpline_number TEXT NOT NULL DEFAULT '1077',
                 language TEXT NOT NULL DEFAULT 'Telugu',
                 keypress_choice TEXT NOT NULL CHECK(keypress_choice IN ('1', '2', '3', '0')),
@@ -249,4 +347,36 @@ def init_db() -> None:
                 created_at TEXT NOT NULL
             );
             """
+        )
+
+        # Safe incremental migrations for existing SQLite files
+        addr_cols = {
+            "state_code": "TEXT NOT NULL DEFAULT '36'",
+            "state_name": "TEXT NOT NULL DEFAULT 'Telangana'",
+            "district_code": "TEXT NOT NULL DEFAULT ''",
+            "district_name": "TEXT NOT NULL DEFAULT ''",
+            "mandal_code": "TEXT NOT NULL DEFAULT ''",
+            "mandal_name": "TEXT NOT NULL DEFAULT ''",
+            "village_code": "TEXT NOT NULL DEFAULT ''",
+            "village_name": "TEXT NOT NULL DEFAULT ''",
+        }
+        addr_with_house = {**addr_cols, "house_address": "TEXT NOT NULL DEFAULT ''"}
+
+        _ensure_columns(conn, "households", addr_with_house)
+        _ensure_columns(conn, "citizen_reports", addr_with_house)
+        _ensure_columns(conn, "offline_packets", addr_with_house)
+        _ensure_columns(conn, "helpline_calls", addr_with_house)
+        _ensure_columns(conn, "disaster_alerts", addr_cols)
+        _ensure_columns(conn, "incident_locations", addr_cols)
+        _ensure_columns(
+            conn,
+            "volunteers",
+            {
+                "state_code": "TEXT NOT NULL DEFAULT '36'",
+                "state_name": "TEXT NOT NULL DEFAULT 'Telangana'",
+                "district_code": "TEXT NOT NULL DEFAULT ''",
+                "district_name": "TEXT NOT NULL DEFAULT ''",
+                "mandal_code": "TEXT NOT NULL DEFAULT ''",
+                "mandal_name": "TEXT NOT NULL DEFAULT ''",
+            },
         )

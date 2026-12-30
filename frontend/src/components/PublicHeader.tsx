@@ -18,7 +18,7 @@ export const PublicHeader: React.FC = () => {
             <Link
               to="/"
               className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
-              aria-label="Back to home"
+              aria-label="Back to home screen"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
@@ -39,11 +39,10 @@ export const PublicHeader: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Language Pills */}
           <div
             className="flex items-center bg-slate-100 rounded-xl p-0.5 text-xs font-semibold"
             role="group"
-            aria-label="Language"
+            aria-label="Choose language"
           >
             {(
               [
@@ -66,10 +65,9 @@ export const PublicHeader: React.FC = () => {
             ))}
           </div>
 
-          {/* Connection Status */}
           <Link
             to="/offline-help"
-            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition ${
               online
                 ? pendingCount > 0
                   ? 'bg-amber-50 border-amber-200 text-amber-800'
@@ -81,19 +79,21 @@ export const PublicHeader: React.FC = () => {
             <span>
               {online
                 ? pendingCount > 0
-                  ? `${pendingCount} queued`
+                  ? `${pendingCount} waiting to send`
                   : t.online
                 : t.offline}
             </span>
           </Link>
 
-          {/* Official Login (Authorities only) */}
           <Link
             to={official ? '/admin' : '/login'}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F2942] text-white text-xs font-semibold hover:bg-[#193d5f] transition"
           >
-            <Lock className="w-3.5 h-3.5" />
-            <span>{official ? 'Command Desk' : t.officialLogin}</span>
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">
+              {official ? t.commandDeskBtn : t.officialLogin}
+            </span>
+            <span className="sm:hidden">{official ? 'Dashboard' : 'Login'}</span>
           </Link>
         </div>
       </div>

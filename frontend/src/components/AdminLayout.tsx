@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, Navigate, Link, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -17,26 +17,32 @@ import { useApp } from '../context/AppContext';
 import { api } from '../api/client';
 
 const NAV = [
-  { label: 'Overview', to: '/admin', icon: LayoutDashboard, end: true },
-  { label: 'Alerts', to: '/admin/alerts', icon: AlertTriangle },
-  { label: 'Responses & People', to: '/admin/people', icon: Users },
-  { label: 'Rescue & Volunteers', to: '/admin/rescue', icon: LifeBuoy },
-  { label: 'Live Map', to: '/admin/map', icon: MapPin },
+  { label: 'Emergency Response Dashboard', to: '/admin', icon: LayoutDashboard, end: true },
+  { label: 'Warnings & Messages', to: '/admin/alerts', icon: AlertTriangle },
+  { label: 'Families & Public Reports', to: '/admin/people', icon: Users },
+  { label: 'Rescue Teams & Visits', to: '/admin/rescue', icon: LifeBuoy },
+  { label: 'Map Showing Family Safety and Rescue Locations', to: '/admin/map', icon: MapPin },
 ];
-
-const AREAS = ['All Areas', 'Coastal Delta Zone', 'Godavari Basin', 'Inland Plains'];
 
 export const AdminLayout: React.FC = () => {
   const { official, authLoading, logoutOfficial, notify, triggerRefresh } = useApp();
-  const [selectedArea, setSelectedArea] = useState('All Areas');
+  const [districts, setDistricts] = useState<{ code: string; name: string }[]>([]);
+  const [selectedDistrictCode, setSelectedDistrictCode] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const navigate = useNavigate();
 
+  useEffect(() => {
+    api
+      .getDistricts('36')
+      .then((res) => setDistricts(res.districts || []))
+      .catch(() => {});
+  }, []);
+
   if (authLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F6F8FB] text-sm font-semibold text-slate-500">
-        Checking official session...
+        Checking your officer login...
       </div>
     );
   }
@@ -47,19 +53,19 @@ export const AdminLayout: React.FC = () => {
 
   const handleLogout = async () => {
     await logoutOfficial();
-    notify('info', 'Signed out of Command Desk.');
+    notify('info', 'You have signed out.');
     navigate('/');
   };
 
   const handleReset = async () => {
-    if (!window.confirm('Restore demo households, alerts, and calls to baseline?')) return;
+    if (!window.confirm('Restore sample families, warnings, and calls back to starting values?')) return;
     setResetting(true);
     try {
-      await api.resetDemo();
-      notify('success', 'Demo data restored to baseline.');
+      await api.resetSampleData();
+      notify('success', 'Sample data restored.');
       triggerRefresh();
     } catch (err: any) {
-      notify('error', err.message || 'Reset failed.');
+      notify('error', err.message || 'Could not reset sample data.');
     } finally {
       setResetting(false);
     }
@@ -74,9 +80,8 @@ export const AdminLayout: React.FC = () => {
         />
       )}
 
-      {/* Minimal 5-Item Official Sidebar */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-60 bg-[#0F2942] text-white flex flex-col transition-transform duration-200 ${
+        className={`fixed lg:sticky top-0 left-0 z-40 h-screen w-64 bg-[#0F2942] text-white flex flex-col transition-transform duration-200 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         }`}
       >
@@ -87,18 +92,19 @@ export const AdminLayout: React.FC = () => {
             </div>
             <div className="leading-tight">
               <div className="font-extrabold text-base tracking-tight">SURAKSHA</div>
-              <div className="text-[11px] text-slate-300">Command Desk</div>
+              <div className="text-[11px] text-slate-300">Officer Dashboard</div>
             </div>
           </div>
           <button
             className="lg:hidden p-1 text-slate-300 hover:text-white"
             onClick={() => setMobileOpen(false)}
+            aria-label="Close menu"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
+        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {NAV.map((item) => {
             const Icon = item.icon;
             return (
@@ -108,14 +114,14 @@ export const AdminLayout: React.FC = () => {
                 end={item.end}
                 onClick={() => setMobileOpen(false)}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition ${
+                  `flex items-start gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold leading-snug transition ${
                     isActive
                       ? 'bg-white text-[#0F2942] shadow-sm'
                       : 'text-slate-200 hover:bg-white/10 hover:text-white'
                   }`
                 }
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{item.label}</span>
               </NavLink>
             );
@@ -127,7 +133,7 @@ export const AdminLayout: React.FC = () => {
             to="/"
             className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition"
           >
-            <ExternalLink className="w-3.5 h-3.5" /> Citizen View
+            <ExternalLink className="w-3.5 h-3.5" /> Open Family Home Screen
           </Link>
           <button
             onClick={handleReset}
@@ -135,7 +141,7 @@ export const AdminLayout: React.FC = () => {
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-white/15 text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition"
           >
             <RotateCcw className={`w-3.5 h-3.5 ${resetting ? 'animate-spin' : ''}`} />
-            {resetting ? 'Resetting...' : 'Reset Demo Data'}
+            {resetting ? 'Restoring...' : 'Restore Sample Records'}
           </button>
           <div className="pt-2 border-t border-white/10 px-1">
             <div className="text-xs font-bold truncate">{official.full_name}</div>
@@ -150,39 +156,42 @@ export const AdminLayout: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 px-4 lg:px-6 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileOpen(true)}
               className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-700"
-              aria-label="Open navigation"
+              aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="hidden sm:block">
               <div className="text-xs font-bold text-[#0F2942]">{official.designation}</div>
-              <div className="text-[11px] text-slate-500">Badge: {official.badge_id}</div>
+              <div className="text-[11px] text-slate-500">Official ID: {official.badge_id}</div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <label htmlFor="district-top-filter" className="hidden md:inline text-xs font-semibold text-slate-500">
+              District:
+            </label>
             <select
-              value={selectedArea}
-              onChange={(e) => setSelectedArea(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800"
-              aria-label="Filter operating area"
+              id="district-top-filter"
+              value={selectedDistrictCode}
+              onChange={(e) => setSelectedDistrictCode(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-800 max-w-[200px]"
             >
-              {AREAS.map((a) => (
-                <option key={a} value={a}>{a}</option>
+              <option value="">All Telangana Districts</option>
+              {districts.map((d) => (
+                <option key={d.code} value={d.code}>{d.name}</option>
               ))}
             </select>
           </div>
         </header>
 
         <main className="flex-1 p-4 lg:p-6 max-w-6xl w-full mx-auto">
-          <Outlet context={{ selectedArea }} />
+          <Outlet context={{ selectedDistrictCode, setSelectedDistrictCode }} />
         </main>
       </div>
     </div>

@@ -27,7 +27,9 @@ import { api } from '../api/client';
 import { useApp } from '../context/AppContext';
 import { PublicHeader } from '../components/PublicHeader';
 import { QrCodeSvg } from '../components/QrCodeSvg';
+import { AddressSelector, AdminAddressValue, EMPTY_ADDRESS } from '../components/AddressSelector';
 import { UI_COPY, speakText, stopSpeaking, LANG_CODES } from '../lib/i18n';
+import { severityLabel } from '../lib/statusLabels';
 import {
   cachePublicFeed,
   loadCachedPublicFeed,
@@ -39,21 +41,35 @@ import {
 } from '../lib/offlineQueue';
 
 const NEED_OPTIONS = [
-  { id: 'Medical', icon: HeartPulse, key: 'needMedical' },
-  { id: 'Food / Water', icon: Droplets, key: 'needFood' },
-  { id: 'Trapped / Boat', icon: LifeBuoy, key: 'needTrapped' },
-  { id: 'Elderly Help', icon: Accessibility, key: 'needElderly' },
+  { id: 'Medical Help', icon: HeartPulse, key: 'needMedical' },
+  { id: 'Food & Water', icon: Droplets, key: 'needFood' },
+  { id: 'Trapped / Boat Needed', icon: LifeBuoy, key: 'needTrapped' },
+  { id: 'Help for Elderly', icon: Accessibility, key: 'needElderly' },
 ];
 
 const HAZARD_OPTIONS = [
-  { id: 'Flood', label: 'Flood / Water' },
-  { id: 'Cyclone', label: 'Strong Wind / Cyclone' },
-  { id: 'Road blockage', label: 'Blocked Road / Tree' },
+  { id: 'Flood', label: 'Flooding / Deep Water' },
+  { id: 'Cyclone', label: 'Strong Wind / Storm' },
+  { id: 'Road blockage', label: 'Blocked Road / Fallen Tree' },
   { id: 'Heatwave', label: 'Extreme Heat' },
-  { id: 'Other', label: 'Power / Other' },
+  { id: 'Other', label: 'Power Line / Other Danger' },
 ];
 
-const PROFILE_KEY = 'suraksha_citizen_profile_v2';
+const PROFILE_KEY = 'suraksha_family_profile_v3';
+
+interface StoredProfile {
+  household_code: string;
+  sender_name: string;
+  phone: string;
+  address: AdminAddressValue;
+}
+
+const DEFAULT_PROFILE: StoredProfile = {
+  household_code: '',
+  sender_name: '',
+  phone: '',
+  address: { ...EMPTY_ADDRESS },
+};
 
 export const PublicHomePage: React.FC = () => {
   const { lang, online, notify, pendingCount } = useApp();
@@ -63,19 +79,25 @@ export const PublicHomePage: React.FC = () => {
   const [translatedAlerts, setTranslatedAlerts] = useState<Record<number, string>>({});
   const [speakingId, setSpeakingId] = useState<string | null>(null);
 
-  // Saved resident identity (optional, remembers on phone)
-  const [profile, setProfile] = useState(() => {
+  const [profile, setProfile] = useState<StoredProfile>(() => {
     try {
       const raw = localStorage.getItem(PROFILE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.address) return parsed;
+      }
     } catch {
       // ignore
     }
-    return { household_code: 'HH-104', sender_name: 'Lakshmi Devi', village: 'Kaveripuram', phone: '' };
+    return DEFAULT_PROFILE;
   });
-  const [showProfileEdit, setShowProfileEdit] = useState(false);
+  const [draftProfile, setDraftProfile] = useState<StoredProfile>(profile);
+  const [showAddressForm, setShowAddressForm] = useState<boolean>(!profile.address.district_code);
+  const [addrErrors, setAddrErrors] = useState<
+    Partial<Record<'state' | 'district' | 'mandal' | 'village' | 'house_address', string>>
+  >({});
+  const [savingAddr, setSavingAddr] = useState(false);
 
-  // Safety action state
   const [selectedNeed, setSelectedNeed] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -86,24 +108,22 @@ export const PublicHomePage: React.FC = () => {
     message: string;
   } | null>(null);
 
-  // Modals
   const [showReport, setShowReport] = useState(false);
   const [showShelters, setShowShelters] = useState(false);
   const [showIvr, setShowIvr] = useState(false);
 
-  // Report state
   const [repCat, setRepCat] = useState('Flood');
   const [repText, setRepText] = useState('');
   const [repSending, setRepSending] = useState(false);
   const [listening, setListening] = useState(false);
 
-  // 1077 IVR Keypad simulator state
-  const [ivrPhone, setIvrPhone] = useState('+91-98480-10104');
+  const [ivrPhone, setIvrPhone] = useState('');
   const [ivrReply, setIvrReply] = useState<string | null>(null);
   const [ivrBusy, setIvrBusy] = useState(false);
 
-  const saveProfile = (next: typeof profile) => {
+  const persistProfile = (next: StoredProfile) => {
     setProfile(next);
+    setDraftProfile(next);
     try {
       localStorage.setItem(PROFILE_KEY, JSON.stringify(next));
     } catch {
@@ -125,7 +145,6 @@ export const PublicHomePage: React.FC = () => {
       });
   }, [online]);
 
-  // Translate active alerts when user selects Telugu or Hindi
   useEffect(() => {
     const alerts = feed?.alerts || [];
     if (lang === 'English' || alerts.length === 0) {
@@ -159,19 +178,68 @@ export const PublicHomePage: React.FC = () => {
     }
     const ok = speakText(text, lang, () => setSpeakingId(null));
     if (ok) setSpeakingId(id);
-    else notify('info', 'Voice playback is not supported on this browser.');
+    else notify('info', 'Voice reading is not available in this browser.');
+  };
+
+  const validateAddress = (addr: AdminAddressValue) => {
+    const errs: Partial<Record<'state' | 'district' | 'mandal' | 'village' | 'house_address', string>> = {};
+    if (!addr.state_code) errs.state = 'Please choose your State.';
+    if (!addr.district_code) errs.district = 'Please choose your District.';
+    if (!addr.mandal_code) errs.mandal = 'Please choose your Mandal.';
+    if (addr.state_code === '36' && !addr.village_code) errs.village = 'Please choose your Village.';
+    if (!addr.house_address.trim()) errs.house_address = 'Please enter your house number, street, or nearby landmark.';
+    return errs;
+  };
+
+  const handleSaveAddress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errs = validateAddress(draftProfile.address);
+    setAddrErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      notify('warning', t.addressRequiredHint);
+      return;
+    }
+    setSavingAddr(true);
+    try {
+      // If user supplied a registered family code while online, also update backend record
+      if (draftProfile.household_code.trim() && online) {
+        try {
+          await api.publicUpdateFamilyAddress({
+            household_code: draftProfile.household_code.trim(),
+            phone: draftProfile.phone.trim(),
+            head_name: draftProfile.sender_name.trim() || undefined,
+            ...draftProfile.address,
+          });
+        } catch {
+          // Still keep locally saved on phone if family code wasn't matched
+        }
+      }
+      persistProfile(draftProfile);
+      setShowAddressForm(false);
+      notify('success', 'Family address saved on this phone.');
+    } finally {
+      setSavingAddr(false);
+    }
   };
 
   const handleCheckin = async (status: 'Confirmed Safe' | 'Assistance Required') => {
+    const errs = validateAddress(profile.address);
+    if (Object.keys(errs).length > 0) {
+      setAddrErrors(errs);
+      setShowAddressForm(true);
+      notify('warning', t.addressRequiredHint);
+      return;
+    }
+
     setSubmitting(true);
     const activeAlert = matchingAlerts[0];
 
     const queueOffline = () => {
       const pkt = createOfflinePacket({
-        sender_name: profile.sender_name || 'Village Resident',
+        sender_name: profile.sender_name || 'Family Member',
         household_code: profile.household_code || '',
         phone: profile.phone || '',
-        village: profile.village || 'Kaveripuram',
+        ...profile.address,
         signal_status: status,
         need_tag: status === 'Assistance Required' ? selectedNeed : '',
         message: note.trim(),
@@ -191,9 +259,9 @@ export const PublicHomePage: React.FC = () => {
       await api.publicCheckin({
         status,
         household_code: profile.household_code || '',
-        sender_name: profile.sender_name || 'Village Resident',
+        sender_name: profile.sender_name || 'Family Member',
         phone: profile.phone || '',
-        village: profile.village || 'Kaveripuram',
+        ...profile.address,
         need_tag: status === 'Assistance Required' ? selectedNeed : '',
         message: note.trim(),
         channel: 'Citizen Website',
@@ -205,7 +273,6 @@ export const PublicHomePage: React.FC = () => {
       setNote('');
       if (status === 'Confirmed Safe') setSelectedNeed('');
     } catch {
-      // Network dropped mid-request -> save offline so ZERO alerts are lost!
       queueOffline();
     } finally {
       setSubmitting(false);
@@ -215,7 +282,7 @@ export const PublicHomePage: React.FC = () => {
   const handleVoiceInput = () => {
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      notify('info', 'Voice typing is not supported on this browser. Please type briefly.');
+      notify('info', 'Voice typing is not supported on this browser. Please type a short description.');
       return;
     }
     const rec = new SR();
@@ -234,6 +301,12 @@ export const PublicHomePage: React.FC = () => {
   const handleSendReport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repText.trim()) return;
+    if (!profile.address.district_code) {
+      setShowReport(false);
+      setShowAddressForm(true);
+      notify('warning', 'Please choose your District, Mandal, and Village first so officers know where this danger is.');
+      return;
+    }
     setRepSending(true);
     try {
       if (!online) {
@@ -241,14 +314,14 @@ export const PublicHomePage: React.FC = () => {
           sender_name: profile.sender_name || 'Village Resident',
           household_code: profile.household_code || '',
           phone: profile.phone || '',
-          village: profile.village || 'Kaveripuram',
+          ...profile.address,
           signal_status: 'Hazard Report',
           need_tag: repCat,
           message: repText.trim(),
           channel: 'Offline Queue',
         });
         enqueuePacket(pkt);
-        notify('warning', 'Offline — hazard report saved to phone queue.');
+        notify('warning', 'No internet — your report is saved on this phone and will send when internet returns.');
         setRepText('');
         setShowReport(false);
         return;
@@ -256,11 +329,11 @@ export const PublicHomePage: React.FC = () => {
       const res = await api.publicReport({
         reporter_name: profile.sender_name || 'Village Resident',
         phone: profile.phone || '',
-        village: profile.village || 'Kaveripuram',
+        ...profile.address,
         description: repText.trim(),
         reported_category: repCat,
       });
-      notify('success', `Report ${res.report_code} sent to officers.`);
+      notify('success', `Thank you. Your report (${res.report_code}) has been sent to officers.`);
       setRepText('');
       setShowReport(false);
     } catch {
@@ -268,14 +341,14 @@ export const PublicHomePage: React.FC = () => {
         sender_name: profile.sender_name || 'Village Resident',
         household_code: profile.household_code || '',
         phone: profile.phone || '',
-        village: profile.village || 'Kaveripuram',
+        ...profile.address,
         signal_status: 'Hazard Report',
         need_tag: repCat,
         message: repText.trim(),
         channel: 'Offline Queue',
       });
       enqueuePacket(pkt);
-      notify('warning', 'Network unavailable — report saved in offline queue.');
+      notify('warning', 'Internet dropped — your report is saved on this phone.');
       setShowReport(false);
     } finally {
       setRepSending(false);
@@ -287,50 +360,70 @@ export const PublicHomePage: React.FC = () => {
     setIvrReply(null);
     try {
       const res = await api.publicIvrCall({
-        caller_phone: ivrPhone || '+91-98480-00000',
+        caller_phone: ivrPhone || profile.phone || '0000000000',
         caller_name: profile.sender_name || 'Village Caller',
         household_code: profile.household_code || '',
-        village: profile.village || 'Kaveripuram',
+        ...profile.address,
         helpline_number: '1077',
         language: lang,
         keypress_choice: key,
       });
       setIvrReply(res.spoken_reply);
       speakText(res.spoken_reply, lang);
-      notify('success', `1077 Voice Call logged (${res.call_code})`);
+      notify('success', `Helpline call recorded (${res.call_code}).`);
     } catch (err: any) {
-      notify('error', err.message || 'Could not reach helpline simulator offline.');
+      notify('error', err.message || 'Could not reach the helpline menu without internet.');
     } finally {
       setIvrBusy(false);
     }
   };
 
-  const villages: string[] = feed?.villages || ['Kaveripuram', 'Narsapur', 'Amalapuram', 'Rajahmundry'];
-  const quickProfiles: any[] = feed?.quick_profiles || [];
   const shelters: any[] = feed?.shelters || [];
-  const matchingAlerts: any[] = (feed?.alerts || []).filter(
-    (a: any) => !profile.village || a.village === 'All Villages' || a.village === profile.village
-  );
-  const villageShelters = shelters.filter((s) => s.village === profile.village);
-  const displayShelters = villageShelters.length > 0 ? villageShelters : shelters;
+  const matchingAlerts: any[] = (feed?.alerts || []).filter((a: any) => {
+    if (!profile.address.district_code) return true;
+    if (a.village === 'All Villages' && (!a.district_code || a.district_code === profile.address.district_code)) {
+      return true;
+    }
+    return (
+      a.village_code === profile.address.village_code ||
+      a.mandal_code === profile.address.mandal_code ||
+      a.district_code === profile.address.district_code
+    );
+  });
+
+  const districtShelters = profile.address.district_code
+    ? shelters.filter((s) => s.district_code === profile.address.district_code)
+    : [];
+  const displayShelters = districtShelters.length > 0 ? districtShelters : shelters;
+
+  const savedSummary = profile.address.district_name
+    ? [
+        profile.address.house_address,
+        profile.address.village_name,
+        profile.address.mandal_name,
+        profile.address.district_name,
+        profile.address.state_name,
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
 
   return (
     <div className="min-h-screen bg-[#F6F8FB] flex flex-col">
       <PublicHeader />
 
-      {/* Offline Alert Ribbon */}
       {!online && (
-        <div className="bg-amber-500 text-white px-4 py-2.5 text-center text-xs sm:text-sm font-semibold flex items-center justify-center gap-2">
+        <div className="bg-amber-600 text-white px-4 py-2.5 text-center text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-center gap-2">
           <WifiOff className="w-4 h-4 shrink-0" />
           <span>{t.offlineBanner}</span>
-          <Link to="/offline-help" className="underline ml-1 whitespace-nowrap">
-            Open SOS Relay
+          <Link to="/offline-help" className="underline whitespace-nowrap">
+            {t.noSignalTitle}
           </Link>
         </div>
       )}
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 space-y-5">
-        {/* 1. Emergency Calling Banner (Top priority for illiterate & feature-phone villagers) */}
+        {/* 1. Free Emergency Calling Banner */}
         <section className="rounded-2xl p-5 bg-[#0F2942] text-white border border-[#0F2942] shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -391,90 +484,124 @@ export const PublicHomePage: React.FC = () => {
             >
               {t.testVoiceBtn} <ChevronRight className="w-3.5 h-3.5" />
             </button>
-            <span className="text-slate-200">{t.ambulanceLabel}: <a href="tel:108" className="font-bold text-white underline">108</a></span>
+            <span className="text-slate-200">
+              {t.ambulanceLabel}: <a href="tel:108" className="font-bold text-white underline">108</a>
+            </span>
           </div>
         </section>
 
-        {/* 2. Two-Way Safety Check-in (Two Giant Buttons) */}
-        <section className="card-clean p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        {/* 2. Real Family Address Card (State -> District -> Mandal -> Village -> House Address) */}
+        <section className="card-clean p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F172A]">{t.safeQuestion}</h2>
-              <p className="text-sm text-slate-600 mt-0.5">{t.safeHint}</p>
+              <h2 className="text-base font-extrabold text-[#0F172A] flex items-center gap-2">
+                <MapPin className="w-4 h-4 text-blue-700" /> {t.whoTitle}
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">{t.whoHint}</p>
             </div>
-            <button
-              onClick={() => setShowProfileEdit((v) => !v)}
-              className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800"
-            >
-              <MapPin className="w-3.5 h-3.5 text-blue-600" />
-              <span>
-                {profile.sender_name || 'Guest'} • {profile.village}
-              </span>
-            </button>
+            {!showAddressForm && (
+              <button
+                onClick={() => {
+                  setDraftProfile(profile);
+                  setAddrErrors({});
+                  setShowAddressForm(true);
+                }}
+                className="self-start px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-800"
+              >
+                {t.editAddressBtn}
+              </button>
+            )}
           </div>
 
-          {showProfileEdit && (
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">{t.villageLabel}</label>
-                <select
-                  value={profile.village}
-                  onChange={(e) => saveProfile({ ...profile, village: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                >
-                  {villages.map((v) => (
-                    <option key={v} value={v}>{v}</option>
-                  ))}
-                </select>
+          {!showAddressForm && savedSummary && (
+            <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 text-sm text-slate-900">
+              <div className="font-bold">
+                {profile.sender_name || 'Family'}
+                {profile.household_code ? ` (${profile.household_code})` : ''}
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">{t.householdLabel}</label>
-                <select
-                  value={profile.household_code}
-                  onChange={(e) => {
-                    const code = e.target.value;
-                    const match = quickProfiles.find((p) => p.household_code === code);
-                    saveProfile({
-                      ...profile,
-                      household_code: code,
-                      sender_name: match ? match.display_name : profile.sender_name,
-                      village: match ? match.village : profile.village,
-                    });
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                >
-                  <option value="">Not listed / New</option>
-                  {quickProfiles.map((p) => (
-                    <option key={p.household_code} value={p.household_code}>
-                      {p.household_code} — {p.display_name} ({p.village})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">{t.customNamePlaceholder}</label>
-                <input
-                  type="text"
-                  value={profile.sender_name}
-                  onChange={(e) => saveProfile({ ...profile, sender_name: e.target.value })}
-                  placeholder={t.customNamePlaceholder}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">{t.phonePlaceholder}</label>
-                <input
-                  type="tel"
-                  value={profile.phone}
-                  onChange={(e) => saveProfile({ ...profile, phone: e.target.value })}
-                  placeholder="+91-..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                />
-              </div>
+              <div className="text-xs text-slate-700 mt-0.5">{savedSummary}</div>
+              {profile.phone && <div className="text-xs text-slate-600 mt-0.5">Phone: {profile.phone}</div>}
             </div>
           )}
 
-          {/* Giant Buttons */}
+          {showAddressForm && (
+            <form onSubmit={handleSaveAddress} className="space-y-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">{t.nameLabel}</label>
+                  <input
+                    type="text"
+                    value={draftProfile.sender_name}
+                    onChange={(e) => setDraftProfile({ ...draftProfile, sender_name: e.target.value })}
+                    placeholder={t.customNamePlaceholder}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">{t.phoneLabel}</label>
+                  <input
+                    type="tel"
+                    value={draftProfile.phone}
+                    onChange={(e) => setDraftProfile({ ...draftProfile, phone: e.target.value })}
+                    placeholder={t.phonePlaceholder}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Family ID (optional)</label>
+                  <input
+                    type="text"
+                    value={draftProfile.household_code}
+                    onChange={(e) =>
+                      setDraftProfile({ ...draftProfile, household_code: e.target.value.toUpperCase() })
+                    }
+                    placeholder="For example: HH-101"
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                </div>
+              </div>
+
+              <AddressSelector
+                value={draftProfile.address}
+                onChange={(nextAddr) => {
+                  setDraftProfile({ ...draftProfile, address: nextAddr });
+                  setAddrErrors({});
+                }}
+                lang={lang}
+                mode="form"
+                showHouseAddress
+                errors={addrErrors}
+              />
+
+              <div className="flex flex-wrap justify-end gap-2">
+                {savedSummary && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddressForm(false)}
+                    className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingAddr}
+                  className="px-5 py-2.5 rounded-xl bg-[#0F2942] text-white text-xs font-bold hover:bg-[#193d5f]"
+                >
+                  {savingAddr ? 'Saving...' : t.saveAddressBtn}
+                </button>
+              </div>
+            </form>
+          )}
+        </section>
+
+        {/* 3. Two Big Safety Buttons */}
+        <section className="card-clean p-5 sm:p-6 space-y-5">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-[#0F172A]">{t.safeQuestion}</h2>
+            <p className="text-sm text-slate-600 mt-0.5">{t.safeHint}</p>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <button
               disabled={submitting}
@@ -482,7 +609,7 @@ export const PublicHomePage: React.FC = () => {
               className="p-6 sm:p-7 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white transition flex flex-col items-center justify-center gap-2 text-center shadow-sm disabled:opacity-60"
             >
               <CheckCircle2 className="w-12 h-12" />
-              <span className="text-2xl font-extrabold tracking-tight">{t.imSafe}</span>
+              <span className="text-xl sm:text-2xl font-extrabold tracking-tight">{t.imSafe}</span>
               <span className="text-xs text-emerald-50">{t.imSafeSub}</span>
             </button>
 
@@ -492,12 +619,11 @@ export const PublicHomePage: React.FC = () => {
               className="p-6 sm:p-7 rounded-2xl bg-red-600 hover:bg-red-700 active:scale-[0.99] text-white transition flex flex-col items-center justify-center gap-2 text-center shadow-sm disabled:opacity-60"
             >
               <AlertOctagon className="w-12 h-12" />
-              <span className="text-2xl font-extrabold tracking-tight">{t.iNeedHelp}</span>
+              <span className="text-xl sm:text-2xl font-extrabold tracking-tight">{t.iNeedHelp}</span>
               <span className="text-xs text-red-50">{t.iNeedHelpSub}</span>
             </button>
           </div>
 
-          {/* Icon Quick-Select Needs (great for low-literacy users) */}
           <div className="space-y-2">
             <div className="text-xs font-semibold text-slate-600">{t.needPrompt}</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -530,7 +656,6 @@ export const PublicHomePage: React.FC = () => {
             />
           </div>
 
-          {/* Confirmation / Offline Fallback Card */}
           {lastResult && (
             <div
               className={`rounded-2xl p-4 border-2 ${
@@ -552,45 +677,40 @@ export const PublicHomePage: React.FC = () => {
                   />
                 )}
                 <div className="flex-1 text-sm font-semibold text-slate-900">{lastResult.message}</div>
-                <button
-                  onClick={() => setLastResult(null)}
-                  className="text-slate-400 hover:text-slate-700"
-                >
+                <button onClick={() => setLastResult(null)} className="text-slate-400 hover:text-slate-700">
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {lastResult.mode === 'offline' && lastResult.packet && (
                 <div className="mt-4 pt-4 border-t border-amber-200 flex flex-col sm:flex-row items-center gap-4">
-                  <QrCodeSvg value={encodeRelayPacket(lastResult.packet)} size={140} />
+                  <QrCodeSvg value={encodeRelayPacket(lastResult.packet)} size={144} />
                   <div className="space-y-2.5 flex-1 w-full">
-                    <div className="text-xs font-bold text-amber-900 uppercase tracking-wide">
-                      No-Signal Fallback Ready ({lastResult.packet.packet_id})
+                    <div className="text-xs font-bold text-amber-900">
+                      Saved on this phone (ID: {lastResult.packet.packet_id})
                     </div>
-                    <p className="text-xs text-slate-700">
-                      Let any volunteer or neighbor scan this QR code, or send via SMS/Call below.
-                    </p>
+                    <p className="text-xs text-slate-700">{t.showVolunteerQr}</p>
                     <div className="flex flex-wrap gap-2">
                       <a
                         href={buildSmsHref(lastResult.packet, '1077')}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
                       >
-                        <MessageSquare className="w-3.5 h-3.5" /> Send SMS (No Internet)
+                        <MessageSquare className="w-3.5 h-3.5" /> {t.sendViaSms}
                       </a>
                       <a
                         href="tel:112"
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700"
                       >
-                        <PhoneCall className="w-3.5 h-3.5" /> Call 112
+                        <PhoneCall className="w-3.5 h-3.5" /> {t.call112}
                       </a>
                       <button
                         onClick={() => {
                           navigator.clipboard?.writeText(encodeRelayPacket(lastResult.packet!));
-                          notify('success', 'Compact SOS code copied.');
+                          notify('success', 'Emergency code copied.');
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-bold text-slate-800"
                       >
-                        <Copy className="w-3.5 h-3.5" /> Copy Code
+                        <Copy className="w-3.5 h-3.5" /> {t.copyMessageCode}
                       </button>
                     </div>
                   </div>
@@ -600,14 +720,16 @@ export const PublicHomePage: React.FC = () => {
           )}
         </section>
 
-        {/* 3. Active Official Alerts */}
+        {/* 4. Official Warnings */}
         <section className="card-clean p-5 sm:p-6 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-extrabold text-[#0F172A] flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-500" />
               {t.activeWarnings}
             </h2>
-            <span className="text-xs font-semibold text-slate-500">{profile.village}</span>
+            <span className="text-xs font-semibold text-slate-500">
+              {profile.address.district_name || 'Telangana'}
+            </span>
           </div>
 
           {matchingAlerts.length === 0 ? (
@@ -625,22 +747,22 @@ export const PublicHomePage: React.FC = () => {
                 return (
                   <div
                     key={a.id}
-                    className={`p-4 rounded-2xl border-l-4 ${
-                      high
-                        ? 'bg-red-50/70 border-red-500 border border-l-4'
-                        : 'bg-amber-50/70 border-amber-500 border border-l-4'
+                    className={`p-4 rounded-2xl border border-l-4 ${
+                      high ? 'bg-red-50/70 border-red-500' : 'bg-amber-50/70 border-amber-500'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                             high ? 'bg-red-600 text-white' : 'bg-amber-500 text-white'
                           }`}
                         >
-                          {a.severity} • {a.disaster_type}
+                          {severityLabel(a.severity, lang)} • {a.disaster_type}
                         </span>
-                        <span className="text-xs font-medium text-slate-600">{a.village}</span>
+                        <span className="text-xs font-medium text-slate-600">
+                          {a.district_name || a.area}
+                        </span>
                       </div>
                       <button
                         onClick={() => toggleSpeak(`alert-${a.id}`, `${a.title}. ${instructions}`)}
@@ -663,7 +785,7 @@ export const PublicHomePage: React.FC = () => {
           )}
         </section>
 
-        {/* 4. Three Simple Utility Cards */}
+        {/* 5. Three Simple Action Cards */}
         <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <button
             onClick={() => setShowReport(true)}
@@ -699,7 +821,7 @@ export const PublicHomePage: React.FC = () => {
               <WifiOff className="w-5 h-5" />
             </div>
             <div>
-              <div className="text-sm font-bold text-[#0F172A]">
+              <div className="text-sm font-bold text-[#0F172A] leading-snug">
                 {t.noSignalTitle}
                 {pendingCount > 0 && (
                   <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px]">
@@ -724,22 +846,18 @@ export const PublicHomePage: React.FC = () => {
             {t.footerSignIn}
           </Link>
         </div>
+        <div className="text-[11px] text-slate-400">
+          {t.lgdAttribution}
+        </div>
       </footer>
 
-      {/* Modal: Report Hazard (with voice typing) */}
+      {/* Report a Dangerous Situation Modal */}
       {showReport && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSendReport}
-            className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4"
-          >
+          <form onSubmit={handleSendReport} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-[#0F172A]">{t.reportHazard}</h3>
-              <button
-                type="button"
-                onClick={() => setShowReport(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
+              <button type="button" onClick={() => setShowReport(false)} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -762,14 +880,14 @@ export const PublicHomePage: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-600">
-                  Location: {profile.village}
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-600 truncate">
+                  Area: {profile.address.village_name || profile.address.district_name || 'Not chosen'}
                 </label>
                 <button
                   type="button"
                   onClick={handleVoiceInput}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border shrink-0 ${
                     listening
                       ? 'bg-red-50 border-red-400 text-red-700 animate-pulse'
                       : 'bg-slate-50 border-slate-200 text-slate-700'
@@ -783,7 +901,7 @@ export const PublicHomePage: React.FC = () => {
                 rows={3}
                 value={repText}
                 onChange={(e) => setRepText(e.target.value)}
-                placeholder="Describe what happened near you..."
+                placeholder="Explain what danger you see and the nearby street or landmark..."
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
               />
             </div>
@@ -800,16 +918,13 @@ export const PublicHomePage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Nearby Safe Shelters */}
+      {/* Safe Shelters Modal */}
       {showShelters && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-[#0F172A]">{t.nearbyShelters}</h3>
-              <button
-                onClick={() => setShowShelters(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
+              <button onClick={() => setShowShelters(false)} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -817,11 +932,11 @@ export const PublicHomePage: React.FC = () => {
               {displayShelters.map((s: any) => (
                 <div key={s.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-emerald-700 uppercase">
-                      {s.kind} • {s.village}
+                    <span className="text-xs font-bold text-emerald-700">
+                      {s.kind} • {s.district_name || s.area}
                     </span>
                     <span className="text-xs font-semibold text-slate-600">
-                      {s.occupied}/{s.capacity} inside
+                      {s.occupied} of {s.capacity} spaces used
                     </span>
                   </div>
                   <div className="text-sm font-bold text-[#0F172A] mt-1">{s.name}</div>
@@ -833,71 +948,47 @@ export const PublicHomePage: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: 1077 Keypad Voice Line (For testing the illiterate villager phone flow) */}
+      {/* 1077 Phone Menu Modal */}
       {showIvr && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-base font-extrabold text-[#0F172A]">1077 Voice Helpline Menu</h3>
-                <p className="text-xs text-slate-500">Keypad phone flow ({lang})</p>
+                <h3 className="text-base font-extrabold text-[#0F172A]">1077 District Phone Menu</h3>
+                <p className="text-xs text-slate-500">Same keypad choices as calling 1077 ({lang})</p>
               </div>
-              <button
-                onClick={() => setShowIvr(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
+              <button onClick={() => setShowIvr(false)} className="p-1 text-slate-400 hover:text-slate-700">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <input
-              type="tel"
-              value={ivrPhone}
-              onChange={(e) => setIvrPhone(e.target.value)}
-              placeholder="Caller phone number"
-              className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-            />
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Your Phone Number</label>
+              <input
+                type="tel"
+                value={ivrPhone}
+                onChange={(e) => setIvrPhone(e.target.value)}
+                placeholder="10-digit phone number"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+              />
+            </div>
 
             <div className="grid grid-cols-1 gap-2">
-              <button
-                disabled={ivrBusy}
-                onClick={() => handleIvrKey('1')}
-                className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-left hover:bg-emerald-100"
-              >
-                <span className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-extrabold flex items-center justify-center">
-                  1
-                </span>
-                <span className="text-sm font-bold text-emerald-950">I am SAFE</span>
+              <button disabled={ivrBusy} onClick={() => handleIvrKey('1')} className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-left hover:bg-emerald-100">
+                <span className="w-9 h-9 rounded-lg bg-emerald-600 text-white font-extrabold flex items-center justify-center">1</span>
+                <span className="text-sm font-bold text-emerald-950">Our Family Is Safe</span>
               </button>
-              <button
-                disabled={ivrBusy}
-                onClick={() => handleIvrKey('2')}
-                className="flex items-center gap-3 p-3 rounded-xl bg-red-50 border border-red-200 text-left hover:bg-red-100"
-              >
-                <span className="w-9 h-9 rounded-lg bg-red-600 text-white font-extrabold flex items-center justify-center">
-                  2
-                </span>
-                <span className="text-sm font-bold text-red-950">I NEED HELP (Send Rescue)</span>
+              <button disabled={ivrBusy} onClick={() => handleIvrKey('2')} className="flex items-center gap-3 p-3 rounded-xl bg-red-50 border border-red-200 text-left hover:bg-red-100">
+                <span className="w-9 h-9 rounded-lg bg-red-600 text-white font-extrabold flex items-center justify-center">2</span>
+                <span className="text-sm font-bold text-red-950">We Need Emergency Help</span>
               </button>
-              <button
-                disabled={ivrBusy}
-                onClick={() => handleIvrKey('3')}
-                className="flex items-center gap-3 p-3 rounded-xl bg-blue-50 border border-blue-200 text-left hover:bg-blue-100"
-              >
-                <span className="w-9 h-9 rounded-lg bg-blue-600 text-white font-extrabold flex items-center justify-center">
-                  3
-                </span>
-                <span className="text-sm font-bold text-blue-950">Hear Nearest Shelter</span>
+              <button disabled={ivrBusy} onClick={() => handleIvrKey('3')} className="flex items-center gap-3 p-3 rounded-xl bg-blue-50 border border-blue-200 text-left hover:bg-blue-100">
+                <span className="w-9 h-9 rounded-lg bg-blue-600 text-white font-extrabold flex items-center justify-center">3</span>
+                <span className="text-sm font-bold text-blue-950">Hear Nearest Safe Shelter</span>
               </button>
-              <button
-                disabled={ivrBusy}
-                onClick={() => handleIvrKey('0')}
-                className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-left hover:bg-slate-100"
-              >
-                <span className="w-9 h-9 rounded-lg bg-slate-700 text-white font-extrabold flex items-center justify-center">
-                  0
-                </span>
-                <span className="text-sm font-bold text-slate-900">Request Officer Callback</span>
+              <button disabled={ivrBusy} onClick={() => handleIvrKey('0')} className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-left hover:bg-slate-100">
+                <span className="w-9 h-9 rounded-lg bg-slate-700 text-white font-extrabold flex items-center justify-center">0</span>
+                <span className="text-sm font-bold text-slate-900">Ask an Officer to Call Me Back</span>
               </button>
             </div>
 

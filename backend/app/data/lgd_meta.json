@@ -1,0 +1,18 @@
+{
+  "source_name": "Local Government Directory (LGD), Government of India",
+  "source_url": "https://lgdirectory.gov.in/downloadDirectory.do",
+  "upstream_archive": "https://github.com/vanga/india-local-government-directory",
+  "source_export_date": "2026-05-25",
+  "parquet_sha256": "3e67b5528351a49b50a4c7e2d9e54005b4be4d679c60e2d5d4156dc20bc51e1b",
+  "license_note": "Official public LGD download directory data. Attribute Local Government Directory, Government of India.",
+  "counts": {
+    "total_india_villages_in_source": 676743,
+    "states": 35,
+    "districts": 781,
+    "subdistricts": 7073,
+    "bundled_village_states": [
+      "36"
+    ],
+    "telangana_villages": 11308
+  }
+}

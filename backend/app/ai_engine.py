@@ -292,6 +292,10 @@ PHRASE_TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "Avoid flooded roads, fallen power lines, and coastal embankments.": "వరద నీటితో నిండిన రోడ్లు, పడిపోయిన విద్యుత్ తీగలు మరియు తీర ప్రాంతాలకు దూరంగా ఉండండి.",
         "Confirm your safety on the SURAKSHA Citizen Portal or press I NEED HELP for volunteer support.": "సురక్ష సిటిజన్ పోర్టల్‌లో మీ భద్రతను నిర్ధారించండి లేదా వాలంటీర్ సహాయం కోసం 'నాకు సహాయం కావాలి' బటన్‌ను నొక్కండి.",
         "Drink plenty of water and avoid outdoor work between 11 AM and 4 PM.": "తగినంత నీరు త్రాగండి మరియు ఉదయం 11 నుండి సాయంత్రం 4 గంటల వరకు బయట పనులను నివారించండి.",
+        "Let officers know you are safe using the website or by calling 1077.": "మీరు సురక్షితంగా ఉన్నారని ఈ వెబ్‌సైట్ ద్వారా లేదా 1077 కు కాల్ చేసి అధికారులకు తెలియజేయండి.",
+        "Move to the nearest elevated shelter immediately if water enters your home.": "మీ ఇంట్లోకి నీరు వస్తే వెంటనే దగ్గరలోని ఎత్తైన సురక్షిత ఆశ్రయానికి వెళ్లండి.",
+        "Keep drinking water, a torch, and medicines ready.": "త్రాగునీరు, టార్చ్‌లైట్ మరియు మందులను సిద్ధంగా ఉంచుకోండి.",
+        "Stay indoors away from windows and avoid flooded roads or fallen power lines.": "కిటికీలకు దూరంగా ఇంట్లోనే ఉండండి మరియు నీరు నిండిన రోడ్లు లేదా పడిపోయిన విద్యుత్ తీగలకు దూరంగా ఉండండి.",
         "Evacuate low-lying areas immediately and carry essential documents.": "లోతట్టు ప్రాంతాలను వెంటనే ఖాళీ చేసి, అవసరమైన పత్రాలను మీతో తీసుకెళ్లండి.",
     },
     "Hindi": {
@@ -301,6 +305,10 @@ PHRASE_TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "Avoid flooded roads, fallen power lines, and coastal embankments.": "जलमग्न सड़कों, गिरे हुए बिजली के तारों और तटीय किनारों से दूर रहें।",
         "Confirm your safety on the SURAKSHA Citizen Portal or press I NEED HELP for volunteer support.": "सुरक्षा सिटिज़न पोर्टल पर अपनी सुरक्षा की पुष्टि करें या स्वयंसेवक सहायता के लिए 'मुझे मदद चाहिए' दबाएं।",
         "Drink plenty of water and avoid outdoor work between 11 AM and 4 PM.": "पर्याप्त पानी पिएं और सुबह 11 बजे से शाम 4 बजे के बीच बाहर के काम से बचें।",
+        "Let officers know you are safe using the website or by calling 1077.": "वेबसाइट पर या 1077 पर कॉल करके अधिकारियों को बताएं कि आप सुरक्षित हैं।",
+        "Move to the nearest elevated shelter immediately if water enters your home.": "यदि आपके घर में पानी घुसता है तो तुरंत पास के ऊंचे सुरक्षित आश्रय में जाएं।",
+        "Keep drinking water, a torch, and medicines ready.": "पीने का पानी, टॉर्च और ज़रूरी दवाइयाँ तैयार रखें।",
+        "Stay indoors away from windows and avoid flooded roads or fallen power lines.": "खिड़कियों से दूर घर के अंदर रहें और पानी भरी सड़कों या गिरे बिजली के तारों से बचें।",
         "Evacuate low-lying areas immediately and carry essential documents.": "निचले इलाकों को तुरंत खाली करें और आवश्यक दस्तावेज साथ रखें।",
     },
 }
@@ -404,7 +412,7 @@ def translate_instructions(text: str, target_language: str) -> Dict[str, Any]:
                     replaced_tokens.append(glossary[clean])
                 else:
                     replaced_tokens.append(tok)
-            prefix = "[ఆటోమేటెడ్ డ్రాఫ్ట్]" if target_language == "Telugu" else "[प्रोटोटाइप ड्राफ्ट]"
+            prefix = "[అనువాద డ్రాఫ్ట్]" if target_language == "Telugu" else "[अनुवाद ड्राफ्ट]"
             translated_parts.append(f"{prefix} " + " ".join(replaced_tokens))
 
     translated_text = " ".join(translated_parts)

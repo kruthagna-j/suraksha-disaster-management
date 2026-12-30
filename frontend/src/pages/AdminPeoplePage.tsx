@@ -9,16 +9,25 @@ import {
   Search,
   Plus,
   History,
+  Pencil,
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useApp } from '../context/AppContext';
 import { HouseholdStatusBadge, SeverityBadge } from '../components/StatusBadge';
+import { AddressSelector, AdminAddressValue, EMPTY_ADDRESS } from '../components/AddressSelector';
+import {
+  callStatusLabel,
+  householdStatusLabel,
+  packetStatusLabel,
+  relayChannelLabel,
+  volunteerAvailabilityLabel,
+} from '../lib/statusLabels';
 
 type Tab = 'priority' | 'incoming' | 'households';
 
 export const AdminPeoplePage: React.FC = () => {
-  const { selectedArea } = useOutletContext<{ selectedArea: string }>();
+  const { selectedDistrictCode } = useOutletContext<{ selectedDistrictCode: string }>();
   const { refreshTick, triggerRefresh, notify } = useApp();
   const [params, setParams] = useSearchParams();
   const initialTab = (params.get('tab') as Tab) || 'priority';
@@ -34,25 +43,45 @@ export const AdminPeoplePage: React.FC = () => {
   const [volunteers, setVolunteers] = useState<any[]>([]);
   const [search, setSearch] = useState('');
 
-  // Quick assign modal
+  // State -> District -> Mandal -> Village filter for All Registered Families
+  const [filterLoc, setFilterLoc] = useState<AdminAddressValue>({
+    ...EMPTY_ADDRESS,
+    district_code: selectedDistrictCode || '',
+    district_name: '',
+  });
+
+  useEffect(() => {
+    setFilterLoc((prev) => ({
+      ...prev,
+      district_code: selectedDistrictCode || '',
+      district_name: selectedDistrictCode ? prev.district_name : '',
+      mandal_code: selectedDistrictCode === prev.district_code ? prev.mandal_code : '',
+      mandal_name: selectedDistrictCode === prev.district_code ? prev.mandal_name : '',
+      village_code: selectedDistrictCode === prev.district_code ? prev.village_code : '',
+      village_name: selectedDistrictCode === prev.district_code ? prev.village_name : '',
+    }));
+  }, [selectedDistrictCode]);
+
   const [assignTarget, setAssignTarget] = useState<any>(null);
   const [selectedVolId, setSelectedVolId] = useState<number>(1);
 
-  // Add household modal
-  const [showAddHh, setShowAddHh] = useState(false);
-  const [hhForm, setHhForm] = useState({
+  // Add / Edit Family modal
+  const [showFamilyModal, setShowFamilyModal] = useState(false);
+  const [editingFamily, setEditingFamily] = useState<any>(null);
+  const [familyAddr, setFamilyAddr] = useState<AdminAddressValue>({ ...EMPTY_ADDRESS });
+  const [familyAddrErrs, setFamilyAddrErrs] = useState<
+    Partial<Record<'state' | 'district' | 'mandal' | 'village' | 'house_address', string>>
+  >({});
+  const [familyForm, setFamilyForm] = useState({
     head_name: '',
     age: 45,
-    address: '',
-    village: 'Kaveripuram',
-    area: 'Coastal Delta Zone',
-    phone: '+91-98480-',
+    phone: '',
     members_count: 3,
-    vulnerability_text: '',
+    extra_help_text: '',
     location_risk: 'Moderate',
+    notes: '',
   });
 
-  // History modal
   const [historyData, setHistoryData] = useState<any>(null);
 
   const switchTab = (next: Tab) => {
@@ -60,10 +89,23 @@ export const AdminPeoplePage: React.FC = () => {
     setParams({ tab: next });
   };
 
+  const activeDistrict = filterLoc.district_code || selectedDistrictCode || undefined;
+
   useEffect(() => {
     Promise.all([
-      api.getAIOverview(selectedArea),
-      api.getHouseholds({ area: selectedArea, search }),
+      api.getAIOverview({
+        state_code: filterLoc.state_code || undefined,
+        district_code: activeDistrict,
+        mandal_code: filterLoc.mandal_code || undefined,
+        village_code: filterLoc.village_code || undefined,
+      }),
+      api.getHouseholds({
+        state_code: filterLoc.state_code || undefined,
+        district_code: activeDistrict,
+        mandal_code: filterLoc.mandal_code || undefined,
+        village_code: filterLoc.village_code || undefined,
+        search,
+      }),
       api.getOfflinePackets(),
       api.getHelplineCalls(),
       api.getVolunteers(),
@@ -81,21 +123,36 @@ export const AdminPeoplePage: React.FC = () => {
         }
       })
       .catch((err) => notify('error', err.message));
-  }, [selectedArea, search, refreshTick]);
+  }, [
+    filterLoc.state_code,
+    activeDistrict,
+    filterLoc.mandal_code,
+    filterLoc.village_code,
+    search,
+    refreshTick,
+  ]);
 
   const handleAssign = async () => {
     if (!assignTarget) return;
+    const locText = [
+      assignTarget.house_address,
+      assignTarget.village_name || assignTarget.village,
+      assignTarget.mandal_name,
+      assignTarget.district_name,
+    ]
+      .filter(Boolean)
+      .join(', ');
     try {
       await api.createTask({
         household_id: assignTarget.household_id,
-        title: `Welfare & Rescue Check — ${assignTarget.head_name}`,
-        location: `${assignTarget.village}, ${assignTarget.area}`,
-        area: assignTarget.area,
-        assistance_description: assignTarget.assistance_need || assignTarget.explanation,
+        title: `Rescue Team Visit — ${assignTarget.head_name}`,
+        location: locText || assignTarget.village,
+        area: assignTarget.district_name || assignTarget.area,
+        assistance_description: assignTarget.assistance_need || 'Check on this family and provide any help they need.',
         priority: assignTarget.priority_level === 'Critical' ? 'Critical' : 'High',
         assigned_volunteer_id: selectedVolId,
       });
-      notify('success', `Assigned responder to ${assignTarget.head_name}.`);
+      notify('success', `Rescue team assigned to ${assignTarget.head_name}.`);
       setAssignTarget(null);
       triggerRefresh();
     } catch (err: any) {
@@ -106,7 +163,7 @@ export const AdminPeoplePage: React.FC = () => {
   const handleVerifyReport = async (id: number, status: 'Verified' | 'Dismissed') => {
     try {
       await api.verifyReport(id, status);
-      notify('success', `Report marked ${status}.`);
+      notify('success', status === 'Verified' ? 'Report marked as confirmed.' : 'Report dismissed.');
       triggerRefresh();
     } catch (err: any) {
       notify('error', err.message);
@@ -116,7 +173,7 @@ export const AdminPeoplePage: React.FC = () => {
   const handlePacketStatus = async (id: number, status: 'Acknowledged' | 'Dispatched') => {
     try {
       await api.updateOfflinePacket(id, status);
-      notify('success', `Offline packet marked ${status}.`);
+      notify('success', `Message marked: ${packetStatusLabel(status)}.`);
       triggerRefresh();
     } catch (err: any) {
       notify('error', err.message);
@@ -126,33 +183,84 @@ export const AdminPeoplePage: React.FC = () => {
   const handleCallStatus = async (id: number, status: 'Callback Completed' | 'Dispatched') => {
     try {
       await api.updateHelplineCall(id, status);
-      notify('success', `Call marked ${status}.`);
+      notify('success', `Call updated: ${callStatusLabel(status)}.`);
       triggerRefresh();
     } catch (err: any) {
       notify('error', err.message);
     }
   };
 
-  const handleAddHousehold = async (e: React.FormEvent) => {
+  const openAddFamily = () => {
+    setEditingFamily(null);
+    setFamilyForm({ head_name: '', age: 45, phone: '', members_count: 3, extra_help_text: '', location_risk: 'Moderate', notes: '' });
+    setFamilyAddr({ ...EMPTY_ADDRESS });
+    setFamilyAddrErrs({});
+    setShowFamilyModal(true);
+  };
+
+  const openEditFamily = (h: any) => {
+    setEditingFamily(h);
+    setFamilyForm({
+      head_name: h.head_name,
+      age: h.age,
+      phone: h.phone,
+      members_count: h.members_count,
+      extra_help_text: (h.vulnerability_indicators || []).join(', '),
+      location_risk: h.location_risk || 'Moderate',
+      notes: h.notes || '',
+    });
+    setFamilyAddr({
+      state_code: h.state_code || '36',
+      state_name: h.state_name || 'Telangana',
+      district_code: h.district_code || '',
+      district_name: h.district_name || '',
+      mandal_code: h.mandal_code || '',
+      mandal_name: h.mandal_name || '',
+      village_code: h.village_code || '',
+      village_name: h.village_name || '',
+      house_address: h.house_address || h.address || '',
+    });
+    setFamilyAddrErrs({});
+    setShowFamilyModal(true);
+  };
+
+  const handleSaveFamily = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs: Partial<Record<'state' | 'district' | 'mandal' | 'village' | 'house_address', string>> = {};
+    if (!familyAddr.state_code) errs.state = 'Please choose a State.';
+    if (!familyAddr.district_code) errs.district = 'Please choose a District.';
+    if (!familyAddr.mandal_code) errs.mandal = 'Please choose a Mandal.';
+    if (familyAddr.state_code === '36' && !familyAddr.village_code) errs.village = 'Please choose a Village.';
+    if (!familyAddr.house_address.trim()) errs.house_address = 'Please enter the house number, street, or nearby landmark.';
+    setFamilyAddrErrs(errs);
+    if (Object.keys(errs).length > 0) {
+      notify('warning', 'Please fill in all required address details.');
+      return;
+    }
+
+    const payload = {
+      head_name: familyForm.head_name.trim(),
+      age: Number(familyForm.age),
+      phone: familyForm.phone.trim(),
+      members_count: Number(familyForm.members_count),
+      vulnerability_indicators: familyForm.extra_help_text
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      location_risk: familyForm.location_risk,
+      notes: familyForm.notes,
+      ...familyAddr,
+    };
+
     try {
-      await api.createHousehold({
-        head_name: hhForm.head_name,
-        age: Number(hhForm.age),
-        address: hhForm.address,
-        village: hhForm.village,
-        area: hhForm.area,
-        phone: hhForm.phone,
-        members_count: Number(hhForm.members_count),
-        vulnerability_indicators: hhForm.vulnerability_text
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-        location_risk: hhForm.location_risk,
-      });
-      notify('success', `Registered ${hhForm.head_name}.`);
-      setShowAddHh(false);
-      setHhForm({ ...hhForm, head_name: '', address: '', vulnerability_text: '' });
+      if (editingFamily) {
+        await api.updateHousehold(editingFamily.id, payload);
+        notify('success', `Updated details for ${payload.head_name}.`);
+      } else {
+        await api.createHousehold(payload);
+        notify('success', `Added ${payload.head_name}'s family details.`);
+      }
+      setShowFamilyModal(false);
       triggerRefresh();
     } catch (err: any) {
       notify('error', err.message);
@@ -173,19 +281,31 @@ export const AdminPeoplePage: React.FC = () => {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold text-[#0F172A]">Responses &amp; People</h1>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Priority households, citizen reports, 1077 voice calls, and offline relay SOS packets.
+        <h1 className="text-2xl font-extrabold text-[#0F172A]">Families &amp; Public Reports</h1>
+        <p className="text-sm text-slate-600 mt-0.5">
+          Find families by State, District, Mandal, and Village, review reports from the public, and assign rescue teams.
         </p>
       </div>
 
-      {/* 3 Clean Tabs */}
+      {/* Location Filter Bar (State -> District -> Mandal -> Village) */}
+      <div className="card-clean p-4 space-y-2">
+        <div className="text-xs font-bold text-slate-700">Filter by Real Administrative Location</div>
+        <AddressSelector
+          value={filterLoc}
+          onChange={setFilterLoc}
+          mode="filter"
+          showHouseAddress={false}
+          compact
+        />
+      </div>
+
+      {/* 3 Clear Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         {(
           [
-            ['priority', `Priority Queue (${priorities.length})`],
-            ['incoming', `Reports, Calls & Relay (${incomingCount})`],
-            ['households', `Households (${households.length})`],
+            ['priority', `Families That Need Immediate Attention (${priorities.length})`],
+            ['incoming', `Emergency Reports Received from the Public (${incomingCount})`],
+            ['households', `All Registered Families (${households.length})`],
           ] as [Tab, string][]
         ).map(([id, label]) => (
           <button
@@ -202,7 +322,7 @@ export const AdminPeoplePage: React.FC = () => {
         ))}
       </div>
 
-      {/* Tab 1: Priority Queue */}
+      {/* Tab 1: Families That Need Immediate Attention */}
       {tab === 'priority' && (
         <div className="space-y-2.5">
           {priorities.map((p) => (
@@ -216,14 +336,22 @@ export const AdminPeoplePage: React.FC = () => {
                   <span className="text-sm font-extrabold text-[#0F172A]">{p.head_name}</span>
                   <HouseholdStatusBadge status={p.response_status} />
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">
-                    Score {p.priority_score} ({p.priority_level})
+                    Urgency Score {p.priority_score} / 100
                   </span>
                 </div>
                 <div className="text-xs text-slate-600">
-                  {p.village} • Age {p.age}
-                  {p.vulnerability_indicators?.length > 0 && ` • ${p.vulnerability_indicators.join(', ')}`}
-                  {p.assistance_need && ` • Need: ${p.assistance_need}`}
+                  {[p.house_address, p.village_name || p.village, p.mandal_name, p.district_name]
+                    .filter(Boolean)
+                    .join(', ')}
+                  {` • Age ${p.age}`}
                 </div>
+                {(p.vulnerability_indicators?.length > 0 || p.assistance_need) && (
+                  <div className="text-xs text-amber-800">
+                    {p.vulnerability_indicators?.length > 0 &&
+                      `People who may need extra help: ${p.vulnerability_indicators.join(', ')}`}
+                    {p.assistance_need && ` • Requested help: ${p.assistance_need}`}
+                  </div>
+                )}
               </div>
 
               {p.response_status !== 'Confirmed Safe' && (
@@ -231,7 +359,7 @@ export const AdminPeoplePage: React.FC = () => {
                   onClick={() => setAssignTarget(p)}
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold hover:bg-blue-800 shrink-0"
                 >
-                  <UserPlus className="w-3.5 h-3.5" /> Assign Rescue
+                  <UserPlus className="w-3.5 h-3.5" /> Assign a Rescue Team to This Family
                 </button>
               )}
             </div>
@@ -239,41 +367,54 @@ export const AdminPeoplePage: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 2: Reports, 1077 Voice Calls & Offline Relay SOS */}
+      {/* Tab 2: Emergency Reports Received from the Public */}
       {tab === 'incoming' && (
         <div className="space-y-6">
-          {/* Offline Relay SOS Packets */}
+          {/* Messages sent through volunteers */}
           <div className="space-y-2.5">
             <h2 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
-              <Radio className="w-4 h-4 text-amber-600" /> Offline &amp; Mesh Relay SOS ({packets.length})
+              <Radio className="w-4 h-4 text-amber-600" />
+              Messages Sent Through Volunteers ({packets.length})
             </h2>
             {packets.length === 0 ? (
-              <div className="card-clean p-4 text-xs text-slate-400">No offline relay packets synced yet.</div>
+              <div className="card-clean p-4 text-xs text-slate-500">No volunteer-relayed messages received yet.</div>
             ) : (
               packets.map((pkt) => (
-                <div key={pkt.id} className="card-clean p-4 border-l-4 border-l-amber-500 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div
+                  key={pkt.id}
+                  className="card-clean p-4 border-l-4 border-l-amber-500 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
                   <div className="text-xs space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-[#0F172A]">{pkt.sender_name}</span>
                       {pkt.household_code && <span className="text-slate-500">{pkt.household_code}</span>}
-                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">{pkt.channel}</span>
-                      <span className="font-bold text-red-700">{pkt.signal_status}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">
+                        {relayChannelLabel(pkt.channel)}
+                      </span>
+                      <span className="font-bold text-red-700">
+                        {pkt.signal_status === 'Hazard Report'
+                          ? 'Report a Dangerous Situation'
+                          : householdStatusLabel(pkt.signal_status)}
+                      </span>
                     </div>
                     <div className="text-slate-700">
-                      {pkt.village} • {pkt.need_tag ? `${pkt.need_tag} — ` : ''}{pkt.message || 'No note'}
+                      {[pkt.house_address, pkt.village_name || pkt.village, pkt.mandal_name, pkt.district_name]
+                        .filter(Boolean)
+                        .join(', ')}
+                      {pkt.message ? ` — ${pkt.message}` : ''}
                     </div>
-                    <div className="text-[11px] text-slate-500">Hop path: {pkt.hop_path}</div>
+                    <div className="text-[11px] text-slate-500">Message journey: {pkt.hop_path}</div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <span className="px-2.5 py-1 rounded-full bg-slate-100 text-[11px] font-bold text-slate-700">
-                      {pkt.status}
+                      {packetStatusLabel(pkt.status)}
                     </span>
                     {pkt.status === 'Received' && (
                       <button
                         onClick={() => handlePacketStatus(pkt.id, 'Acknowledged')}
                         className="px-3 py-1.5 rounded-lg bg-[#0F2942] text-white text-xs font-bold"
                       >
-                        Acknowledge
+                        Mark as Seen
                       </button>
                     )}
                     {pkt.status !== 'Dispatched' && (
@@ -281,7 +422,7 @@ export const AdminPeoplePage: React.FC = () => {
                         onClick={() => handlePacketStatus(pkt.id, 'Dispatched')}
                         className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
                       >
-                        Mark Dispatched
+                        Rescue Team Sent
                       </button>
                     )}
                   </div>
@@ -290,38 +431,42 @@ export const AdminPeoplePage: React.FC = () => {
             )}
           </div>
 
-          {/* 1077 / 112 Helpline Voice Calls */}
+          {/* Helpline phone calls */}
           <div className="space-y-2.5">
             <h2 className="text-sm font-extrabold text-[#0F172A] flex items-center gap-2">
-              <PhoneCall className="w-4 h-4 text-blue-700" /> Village Voice Helpline Calls ({calls.length})
+              <PhoneCall className="w-4 h-4 text-blue-700" />
+              Emergency Helpline Phone Calls (1077 / 112) ({calls.length})
             </h2>
             {calls.length === 0 ? (
-              <div className="card-clean p-4 text-xs text-slate-400">No 1077 / 112 calls logged yet.</div>
+              <div className="card-clean p-4 text-xs text-slate-500">No emergency phone calls logged yet.</div>
             ) : (
               calls.map((c) => (
-                <div key={c.id} className="card-clean p-4 border-l-4 border-l-blue-600 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div
+                  key={c.id}
+                  className="card-clean p-4 border-l-4 border-l-blue-600 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
                   <div className="text-xs space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-[#0F172A]">{c.caller_name}</span>
-                      <span className="text-slate-600">{c.caller_phone}</span>
+                      <span className="text-slate-600 font-mono">{c.caller_phone}</span>
                       <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 font-bold">
-                        Dialed {c.helpline_number} • Key {c.keypress_choice}
+                        Called {c.helpline_number} • Pressed {c.keypress_choice}
                       </span>
                     </div>
                     <div className="text-slate-700">
-                      {c.intent} • {c.village} ({c.language})
+                      {c.intent} • {[c.village_name || c.village, c.mandal_name, c.district_name].filter(Boolean).join(', ')} ({c.language})
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="px-2.5 py-1 rounded-full bg-slate-100 text-[11px] font-bold text-slate-700">
-                      {c.status}
+                      {callStatusLabel(c.status)}
                     </span>
                     {c.status === 'Logged' && (
                       <button
                         onClick={() => handleCallStatus(c.id, 'Callback Completed')}
                         className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-bold"
                       >
-                        Callback Done
+                        Called Back
                       </button>
                     )}
                   </div>
@@ -330,28 +475,35 @@ export const AdminPeoplePage: React.FC = () => {
             )}
           </div>
 
-          {/* Citizen Hazard Reports */}
+          {/* Public Reports */}
           <div className="space-y-2.5">
-            <h2 className="text-sm font-extrabold text-[#0F172A]">Citizen Hazard Reports ({reports.length})</h2>
+            <h2 className="text-sm font-extrabold text-[#0F172A]">
+              Dangerous Situations Reported by the Public ({reports.length})
+            </h2>
             {reports.map((r) => (
-              <div key={r.id} className="card-clean p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div
+                key={r.id}
+                className="card-clean p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
                 <div className="text-xs space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-500">{r.report_code}</span>
-                    <span className="font-bold text-[#0F172A]">{r.village}</span>
+                    <span className="font-bold text-[#0F172A]">
+                      {[r.village_name || r.village, r.mandal_name, r.district_name].filter(Boolean).join(', ')}
+                    </span>
                     <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold">
                       {r.ai_suggested_category}
                     </span>
                     <SeverityBadge severity={r.ai_severity} />
                     {r.duplicate_group_id && (
                       <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-bold">
-                        Cluster {r.duplicate_group_id} ({r.duplicate_count})
+                        {r.duplicate_count} similar reports nearby
                       </span>
                     )}
                   </div>
                   <p className="text-sm text-slate-800">{r.description}</p>
                   <div className="text-[11px] text-slate-500">
-                    By {r.reporter_name} • Status: <strong>{r.verification_status}</strong>
+                    Reported by {r.reporter_name} • Review status: <strong>{r.verification_status === 'Pending' ? 'Waiting for Officer Check' : r.verification_status}</strong>
                   </div>
                 </div>
                 {r.verification_status === 'Pending' && (
@@ -360,7 +512,7 @@ export const AdminPeoplePage: React.FC = () => {
                       onClick={() => handleVerifyReport(r.id, 'Verified')}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Verify
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Confirm True
                     </button>
                     <button
                       onClick={() => handleVerifyReport(r.id, 'Dismissed')}
@@ -376,7 +528,7 @@ export const AdminPeoplePage: React.FC = () => {
         </div>
       )}
 
-      {/* Tab 3: Household Directory */}
+      {/* Tab 3: All Registered Families */}
       {tab === 'households' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -385,55 +537,80 @@ export const AdminPeoplePage: React.FC = () => {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name, code, village..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-sm"
+                placeholder="Search name, family ID, house address..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
               />
             </div>
             <button
-              onClick={() => setShowAddHh(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0F2942] text-white text-xs font-bold"
+              onClick={openAddFamily}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0F2942] text-white text-xs font-bold hover:bg-[#193d5f]"
             >
-              <Plus className="w-4 h-4" /> Register Household
+              <Plus className="w-4 h-4" /> Add a Family&apos;s Details
             </button>
           </div>
 
           <div className="card-clean overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase whitespace-nowrap">
+            <table className="w-full min-w-[820px] text-left text-xs">
+              <thead className="bg-slate-50 text-slate-600 uppercase whitespace-nowrap">
                 <tr>
-                  <th className="px-4 py-3">Code</th>
-                  <th className="px-4 py-3">Resident</th>
-                  <th className="px-4 py-3">Village</th>
+                  <th className="px-4 py-3">Family ID</th>
+                  <th className="px-4 py-3">Family &amp; Extra Help Needed</th>
+                  <th className="px-4 py-3">Village / Mandal / District</th>
+                  <th className="px-4 py-3">House Address</th>
                   <th className="px-4 py-3">Phone</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">History</th>
+                  <th className="px-4 py-3">Current Safety Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {households.map((h) => (
-                  <tr key={h.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-bold text-slate-600 whitespace-nowrap">{h.household_code}</td>
-                    <td className="px-4 py-3 min-w-[160px]">
-                      <div className="font-bold text-[#0F172A]">{h.head_name}</div>
-                      {h.vulnerability_indicators?.length > 0 && (
-                        <div className="text-[11px] text-amber-700">{h.vulnerability_indicators.join(', ')}</div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-700 whitespace-nowrap">{h.village}</td>
-                    <td className="px-4 py-3 font-mono text-slate-600 whitespace-nowrap">{h.phone}</td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <HouseholdStatusBadge status={h.response_status} />
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => openHistory(h.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-white font-semibold"
-                      >
-                        <History className="w-3.5 h-3.5" /> View
-                      </button>
+                {households.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      No registered families match the selected location or search.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  households.map((h) => (
+                    <tr key={h.id} className="hover:bg-slate-50/70 align-top">
+                      <td className="px-4 py-3 font-bold text-slate-600 whitespace-nowrap">{h.household_code}</td>
+                      <td className="px-4 py-3 min-w-[160px]">
+                        <div className="font-bold text-[#0F172A]">{h.head_name}</div>
+                        {h.vulnerability_indicators?.length > 0 && (
+                          <div className="text-[11px] text-amber-800 mt-0.5">
+                            {h.vulnerability_indicators.join(', ')}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 min-w-[170px]">
+                        <div className="font-semibold">{h.village_name || h.village}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {[h.mandal_name, h.district_name].filter(Boolean).join(', ')}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 min-w-[160px]">
+                        {h.house_address || h.address}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-700 whitespace-nowrap">{h.phone}</td>
+                      <td className="px-4 py-3 min-w-[200px]">
+                        <HouseholdStatusBadge status={h.response_status} />
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          onClick={() => openEditFamily(h)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-white font-semibold"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                        <button
+                          onClick={() => openHistory(h.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-white font-semibold"
+                        >
+                          <History className="w-3 h-3" /> Updates
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -445,90 +622,180 @@ export const AdminPeoplePage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
             <h3 className="text-base font-extrabold text-[#0F172A]">
-              Assign Rescue to {assignTarget.head_name}
+              Assign a Rescue Team to This Family
             </h3>
-            <p className="text-xs text-slate-600">
-              {assignTarget.village} • {assignTarget.response_status}
-            </p>
-            <select
-              value={selectedVolId}
-              onChange={(e) => setSelectedVolId(Number(e.target.value))}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm"
-            >
-              {volunteers.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name} — {v.village} ({v.availability})
-                </option>
-              ))}
-            </select>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setAssignTarget(null)}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold"
+            <div className="text-xs text-slate-700 bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-0.5">
+              <div className="font-bold text-slate-900">{assignTarget.head_name}</div>
+              <div>
+                {[assignTarget.house_address, assignTarget.village_name || assignTarget.village, assignTarget.mandal_name, assignTarget.district_name]
+                  .filter(Boolean)
+                  .join(', ')}
+              </div>
+              <div className="text-slate-500">{householdStatusLabel(assignTarget.response_status)}</div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Choose Assigned Rescue Worker</label>
+              <select
+                value={selectedVolId}
+                onChange={(e) => setSelectedVolId(Number(e.target.value))}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
               >
+                {volunteers.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name} — {v.district_name || v.village} ({volunteerAvailabilityLabel(v.availability)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setAssignTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">
                 Cancel
               </button>
-              <button
-                onClick={handleAssign}
-                className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold"
-              >
-                Dispatch
+              <button onClick={handleAssign} className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold">
+                Assign Rescue Team
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Register Household Modal */}
-      {showAddHh && (
+      {/* Add / Edit Family Details Modal */}
+      {showFamilyModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <form onSubmit={handleAddHousehold} className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3 text-sm">
+          <form
+            onSubmit={handleSaveFamily}
+            className="bg-white rounded-2xl max-w-2xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-sm"
+          >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-[#0F172A]">Register Household</h3>
-              <button type="button" onClick={() => setShowAddHh(false)}><X className="w-5 h-5 text-slate-400" /></button>
+              <h3 className="text-lg font-extrabold text-[#0F172A]">
+                {editingFamily ? "Edit Family's Details & Address" : "Add a Family's Details"}
+              </h3>
+              <button type="button" onClick={() => setShowFamilyModal(false)} aria-label="Close">
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
             </div>
-            <input required value={hhForm.head_name} onChange={(e) => setHhForm({ ...hhForm, head_name: e.target.value })} placeholder="Head of household name" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            <input required value={hhForm.address} onChange={(e) => setHhForm({ ...hhForm, address: e.target.value })} placeholder="Address / street" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            <div className="grid grid-cols-2 gap-2">
-              <select value={hhForm.village} onChange={(e) => setHhForm({ ...hhForm, village: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                <option value="Kaveripuram">Kaveripuram</option>
-                <option value="Narsapur">Narsapur</option>
-                <option value="Amalapuram">Amalapuram</option>
-                <option value="Rajahmundry">Rajahmundry</option>
-              </select>
-              <input required value={hhForm.phone} onChange={(e) => setHhForm({ ...hhForm, phone: e.target.value })} placeholder="Phone" className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input type="number" min={1} max={120} value={hhForm.age} onChange={(e) => setHhForm({ ...hhForm, age: Number(e.target.value) })} placeholder="Age" className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input type="number" min={1} max={30} value={hhForm.members_count} onChange={(e) => setHhForm({ ...hhForm, members_count: Number(e.target.value) })} placeholder="Members" className="px-3 py-2 rounded-xl border border-slate-200" />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Head of Family Name*</label>
+                <input
+                  required
+                  value={familyForm.head_name}
+                  onChange={(e) => setFamilyForm({ ...familyForm, head_name: e.target.value })}
+                  placeholder="Enter full name"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Phone Number*</label>
+                <input
+                  required
+                  value={familyForm.phone}
+                  onChange={(e) => setFamilyForm({ ...familyForm, phone: e.target.value })}
+                  placeholder="10-digit mobile number"
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Age of Head of Family</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  value={familyForm.age}
+                  onChange={(e) => setFamilyForm({ ...familyForm, age: Number(e.target.value) })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Number of People in the Family</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={familyForm.members_count}
+                  onChange={(e) => setFamilyForm({ ...familyForm, members_count: Number(e.target.value) })}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300"
+                />
+              </div>
             </div>
-            <input value={hhForm.vulnerability_text} onChange={(e) => setHhForm({ ...hhForm, vulnerability_text: e.target.value })} placeholder="Vulnerabilities (comma-separated, optional)" className="w-full px-3 py-2 rounded-xl border border-slate-200" />
-            <button type="submit" className="w-full py-2.5 rounded-xl bg-[#0F2942] text-white font-bold">Save Household</button>
+
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="text-xs font-bold text-slate-800">Official Administrative Address</div>
+              <AddressSelector
+                value={familyAddr}
+                onChange={(next) => {
+                  setFamilyAddr(next);
+                  setFamilyAddrErrs({});
+                }}
+                mode="form"
+                showHouseAddress
+                showCodes
+                errors={familyAddrErrs}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                People Who May Need Extra Help (optional)
+              </label>
+              <input
+                value={familyForm.extra_help_text}
+                onChange={(e) => setFamilyForm({ ...familyForm, extra_help_text: e.target.value })}
+                placeholder="For example: Elderly person, Infant, Pregnant woman, Uses wheelchair"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowFamilyModal(false)} className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold">
+                Cancel
+              </button>
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#0F2942] text-white text-xs font-bold hover:bg-[#193d5f]">
+                {editingFamily ? 'Save Address & Details' : "Save Family's Details"}
+              </button>
+            </div>
           </form>
         </div>
       )}
 
-      {/* History Modal */}
+      {/* History of Family Safety Updates Modal */}
       {historyData && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-2xl space-y-4 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-base font-extrabold text-[#0F172A]">{historyData.household.head_name}</h3>
-                <div className="text-xs text-slate-500">{historyData.household.household_code} • {historyData.household.address}, {historyData.household.village}</div>
+                <h3 className="text-base font-extrabold text-[#0F172A]">
+                  History of Family Safety Updates
+                </h3>
+                <div className="text-xs text-slate-600 mt-0.5">
+                  {historyData.household.head_name} ({historyData.household.household_code}) •{' '}
+                  {[
+                    historyData.household.house_address || historyData.household.address,
+                    historyData.household.village_name || historyData.household.village,
+                    historyData.household.mandal_name,
+                    historyData.household.district_name,
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                </div>
               </div>
-              <button onClick={() => setHistoryData(null)}><X className="w-5 h-5 text-slate-400" /></button>
+              <button onClick={() => setHistoryData(null)} aria-label="Close">
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
             </div>
             <div className="space-y-2 text-xs">
               {(historyData.history || []).length === 0 ? (
-                <div className="text-slate-400 py-4 text-center">No check-in history yet.</div>
+                <div className="text-slate-500 py-4 text-center">No safety updates have been recorded yet.</div>
               ) : (
                 historyData.history.map((hr: any) => (
                   <div key={hr.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="flex items-center justify-between font-bold text-slate-800">
-                      <span>{hr.status}</span>
-                      <span className="text-blue-700">{hr.response_channel}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800">
+                      <span>{householdStatusLabel(hr.status)}</span>
+                      <span className="text-blue-700">{relayChannelLabel(hr.response_channel)}</span>
                     </div>
                     <div className="text-slate-600 mt-1">{hr.message}</div>
-                    <div className="text-[10px] text-slate-400 mt-1">{hr.created_at} • {hr.updated_by}</div>
+                    <div className="text-[10px] text-slate-400 mt-1">{hr.created_at} • Updated by {hr.updated_by}</div>
                   </div>
                 ))
               )}
