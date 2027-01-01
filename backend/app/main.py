@@ -17,6 +17,7 @@ from app.locations import (
     list_mandals,
     list_villages,
     resolve_hierarchy_by_codes,
+    resolve_village_by_name,
     get_district_approx_coords,
 )
 from app.auth import (
@@ -25,8 +26,12 @@ from app.auth import (
     create_session,
     delete_session,
     delete_sessions_for_official,
+    create_volunteer_session,
+    delete_volunteer_session,
+    delete_sessions_for_volunteer,
     require_official,
     require_departments,
+    require_volunteer,
     check_rate_limit,
     log_audit,
     get_permissions_for_department,
@@ -43,6 +48,10 @@ from app.models import (
     ChangePasswordInput,
     OfficerCreateInput,
     OfficerStatusUpdateInput,
+    VolunteerLoginInput,
+    VolunteerPinResetInput,
+    VolunteerAvailabilityInput,
+    VolunteerFieldReportInput,
     PublicCheckinInput,
     PublicFamilyRegisterInput,
     PublicReportInput,
@@ -75,7 +84,7 @@ from app.ai_engine import (
     generate_ai_insights,
     is_external_ai_configured,
 )
-from app.seed import reset_and_seed_demo, clear_all_cases, ensure_official_accounts
+from app.seed import reset_and_seed_demo, clear_all_cases, ensure_official_accounts, ensure_volunteer_pins
 
 app = FastAPI(
     title="SURAKSHA API",
@@ -123,6 +132,40 @@ def _client_ip(request: Request) -> str:
 
 def _now_str() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _next_code(conn: Any, table: str, column: str, prefix: str, floor: int, pad: int = 0) -> str:
+    """Collision-proof sequential code generator (safe after row deletions)."""
+    rows = conn.execute(f"SELECT {column} FROM {table}").fetchall()
+    max_num = floor
+    for r in rows:
+        val = str(r[0] or "")
+        if val.startswith(prefix):
+            tail = val[len(prefix):]
+            if tail.isdigit():
+                max_num = max(max_num, int(tail))
+    nxt = max_num + 1
+    return f"{prefix}{nxt:0{pad}d}" if pad > 0 else f"{prefix}{nxt}"
+
+
+def _append_timeline(existing_json: str, status: str, actor: str, note: str, at_ts: str) -> str:
+    try:
+        items = json.loads(existing_json or "[]")
+        if not isinstance(items, list):
+            items = []
+    except Exception:
+        items = []
+    items.append({"status": status, "actor": actor, "note": note, "at": at_ts})
+    return json.dumps(items)
+
+
+def _format_task_row(row: Any) -> Dict[str, Any]:
+    d = dict(row)
+    try:
+        d["timeline"] = json.loads(d.get("timeline_json") or "[]")
+    except Exception:
+        d["timeline"] = []
+    return d
 
 
 def _format_household(row: Any) -> Dict[str, Any]:
@@ -183,6 +226,7 @@ def on_startup() -> None:
     init_db()
     ensure_lgd_loaded()
     ensure_official_accounts()
+    ensure_volunteer_pins()
 
 
 @app.get("/api/health")
@@ -596,8 +640,7 @@ def public_register_family(payload: PublicFamilyRegisterInput, request: Request)
     v_display = addr["village_name"] or addr["mandal_name"]
 
     with db_session() as conn:
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 100) FROM households").fetchone()[0]
-        code = f"HH-{101 + max_id}"
+        code = _next_code(conn, "households", "household_code", "HH-", 100)
         conn.execute(
             """
             INSERT INTO households (
@@ -646,6 +689,14 @@ def public_update_family_address(payload: PublicFamilyUpdateInput, request: Requ
             raise HTTPException(
                 status_code=404,
                 detail="We could not find that Family ID. Please check the code or register your family first.",
+            )
+        # Verify matching phone (last 6 digits) so strangers cannot hijack a family's rescue address
+        submitted_digits = "".join(ch for ch in (payload.phone or "") if ch.isdigit())
+        stored_digits = "".join(ch for ch in (hh["phone"] or "") if ch.isdigit())
+        if len(submitted_digits) < 6 or not stored_digits.endswith(submitted_digits[-6:]):
+            raise HTTPException(
+                status_code=403,
+                detail="Please enter the same registered phone number (last 6+ digits) to update this Family ID's address.",
             )
         conn.execute(
             """
@@ -749,9 +800,13 @@ def public_checkin(payload: PublicCheckinInput, request: Request):
                 "timestamp": now,
             }
 
-        # Unregistered family: record in citizen_reports so officers ALWAYS see it
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 300) FROM citizen_reports").fetchone()[0]
-        rep_code = f"REP-{301 + max_id}"
+        # Unregistered family (or unknown Family ID): record in citizen_reports so officers ALWAYS see it
+        rep_code = _next_code(conn, "citizen_reports", "report_code", "REP-", 300)
+        unmatched_note = (
+            f"Note: Family ID '{payload.household_code.strip().upper()}' was not found, so this was saved as a new emergency report."
+            if payload.household_code.strip()
+            else ""
+        )
         loc_line = " | ".join(
             [p for p in [payload.house_address.strip(), v_display, addr["mandal_name"], d_display] if p]
         )
@@ -782,6 +837,8 @@ def public_checkin(payload: PublicCheckinInput, request: Request):
         return {
             "recorded": True,
             "reference_code": rep_code,
+            "matched_household_code": "",
+            "warning": unmatched_note,
             "display_name": payload.sender_name,
             "status": payload.status,
             "village": v_display,
@@ -807,8 +864,7 @@ def public_submit_report(payload: PublicReportInput, request: Request):
 
     ai = classify_report_text(payload.description, v_display, d_display)
     with db_session() as conn:
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 300) FROM citizen_reports").fetchone()[0]
-        code = f"REP-{301 + max_id}"
+        code = _next_code(conn, "citizen_reports", "report_code", "REP-", 300)
         cur = conn.execute(
             """
             INSERT INTO citizen_reports (
@@ -860,8 +916,7 @@ def log_ivr_call(payload: IVRCallInput, request: Request):
     d_display = addr["district_name"] or "Telangana"
 
     with db_session() as conn:
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 500) FROM helpline_calls").fetchone()[0]
-        call_code = f"CALL-{501 + max_id}"
+        call_code = _next_code(conn, "helpline_calls", "call_code", "CALL-", 500)
         conn.execute(
             """
             INSERT INTO helpline_calls (
@@ -969,6 +1024,10 @@ def sync_offline_packets(payload: OfflineRelaySyncInput, request: Request):
                     "village_code": matched_hh["village_code"],
                     "village_name": matched_hh["village_name"],
                 }
+            elif not addr["district_code"] and pkt.village.strip():
+                auto_loc = resolve_village_by_name(pkt.village.strip())
+                if auto_loc:
+                    addr = auto_loc
             house_addr = pkt.house_address.strip() or (matched_hh["house_address"] if matched_hh else "")
             v_display = addr["village_name"] or pkt.village.strip() or addr["district_name"] or "Not specified"
             d_display = addr["district_name"] or pkt.area.strip() or "Telangana"
@@ -1016,8 +1075,7 @@ def sync_offline_packets(payload: OfflineRelaySyncInput, request: Request):
                     (matched_hh["id"], pkt.signal_status, pkt.channel, msg_txt, pkt.relayed_by or pkt.sender_name, now),
                 )
             else:
-                max_id = conn.execute("SELECT COALESCE(MAX(id), 300) FROM citizen_reports").fetchone()[0]
-                rep_code = f"REP-{301 + max_id}"
+                rep_code = _next_code(conn, "citizen_reports", "report_code", "REP-", 300)
                 desc = f"[Message through volunteer] {pkt.need_tag} {pkt.message}".strip()
                 ai = classify_report_text(desc, v_display, d_display)
                 if pkt.signal_status == "Assistance Required":
@@ -1070,9 +1128,18 @@ def api_clear_all_cases(request: Request, official: Dict[str, Any] = Depends(req
 # ---------------- VOLUNTEER MESSAGES & HELPLINE CALLS ----------------
 
 @app.get("/api/offline/packets")
-def list_offline_packets(official: Dict[str, Any] = Depends(require_official)):
+def list_offline_packets(
+    district_code: Optional[str] = None,
+    official: Dict[str, Any] = Depends(require_official),
+):
     with db_session() as conn:
-        rows = conn.execute("SELECT * FROM offline_packets ORDER BY id DESC").fetchall()
+        if district_code:
+            rows = conn.execute(
+                "SELECT * FROM offline_packets WHERE district_code = ? ORDER BY id DESC",
+                (district_code,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM offline_packets ORDER BY id DESC").fetchall()
         return {"packets": [dict(r) for r in rows]}
 
 
@@ -1094,9 +1161,18 @@ def update_offline_packet(
 
 
 @app.get("/api/helpline/calls")
-def list_helpline_calls(official: Dict[str, Any] = Depends(require_official)):
+def list_helpline_calls(
+    district_code: Optional[str] = None,
+    official: Dict[str, Any] = Depends(require_official),
+):
     with db_session() as conn:
-        rows = conn.execute("SELECT * FROM helpline_calls ORDER BY id DESC").fetchall()
+        if district_code:
+            rows = conn.execute(
+                "SELECT * FROM helpline_calls WHERE district_code = ? ORDER BY id DESC",
+                (district_code,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM helpline_calls ORDER BY id DESC").fetchall()
         return {"calls": [dict(r) for r in rows]}
 
 
@@ -1180,8 +1256,7 @@ def create_household(
     now = _now_str()
 
     with db_session() as conn:
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 100) FROM households").fetchone()[0]
-        code = f"HH-{101 + max_id}"
+        code = _next_code(conn, "households", "household_code", "HH-", 100)
         cur = conn.execute(
             """
             INSERT INTO households (
@@ -1387,8 +1462,7 @@ def create_alert(
     author = f"{official['full_name']} ({official['department']})"
 
     with db_session() as conn:
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 200) FROM disaster_alerts").fetchone()[0]
-        code = f"ALT-{201 + max_id}"
+        code = _next_code(conn, "disaster_alerts", "alert_code", "ALT-", 200)
         cur = conn.execute(
             """
             INSERT INTO disaster_alerts (
@@ -1639,13 +1713,20 @@ def simulate_no_response_window(
 # ---------------- REPORTS & PRIORITY ----------------
 
 @app.get("/api/reports")
-def list_reports(district_code: Optional[str] = None, official: Dict[str, Any] = Depends(require_official)):
+def list_reports(
+    district_code: Optional[str] = None,
+    reporter_role: Optional[str] = None,
+    official: Dict[str, Any] = Depends(require_official),
+):
     with db_session() as conn:
         query = "SELECT * FROM citizen_reports WHERE 1=1"
         params: List[Any] = []
         if district_code:
             query += " AND district_code = ?"
             params.append(district_code)
+        if reporter_role:
+            query += " AND reporter_role = ?"
+            params.append(reporter_role)
         query += " ORDER BY id DESC"
         rows = conn.execute(query, params).fetchall()
         return {"reports": [dict(r) for r in rows]}
@@ -1662,7 +1743,16 @@ def verify_report(
         existing = conn.execute("SELECT * FROM citizen_reports WHERE id = ?", (report_id,)).fetchone()
         if not existing:
             raise HTTPException(status_code=404, detail="Report not found.")
-        conn.execute("UPDATE citizen_reports SET verification_status = ? WHERE id = ?", (payload.verification_status, report_id))
+        if payload.officer_analysis_note is not None:
+            conn.execute(
+                "UPDATE citizen_reports SET verification_status = ?, officer_analysis_note = ? WHERE id = ?",
+                (payload.verification_status, payload.officer_analysis_note.strip(), report_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE citizen_reports SET verification_status = ? WHERE id = ?",
+                (payload.verification_status, report_id),
+            )
         row = conn.execute("SELECT * FROM citizen_reports WHERE id = ?", (report_id,)).fetchone()
     log_audit(official, "REVIEW_REPORT", "PublicReport", f"Marked {existing['report_code']} as {payload.verification_status}", existing["report_code"], _client_ip(request))
     return {"report": dict(row)}
@@ -1747,7 +1837,7 @@ def get_ai_intelligence_overview(
 @app.get("/api/volunteers")
 def list_volunteers(district_code: Optional[str] = None, official: Dict[str, Any] = Depends(require_official)):
     with db_session() as conn:
-        query = "SELECT * FROM volunteers WHERE 1=1"
+        query = "SELECT * FROM volunteers WHERE is_active = 1"
         params: List[Any] = []
         if district_code:
             query += " AND district_code = ?"
@@ -1755,9 +1845,16 @@ def list_volunteers(district_code: Optional[str] = None, official: Dict[str, Any
         query += " ORDER BY id ASC"
         vols = [dict(r) for r in conn.execute(query, params).fetchall()]
         tasks = [dict(r) for r in conn.execute("SELECT * FROM volunteer_tasks").fetchall()]
+        reports = [dict(r) for r in conn.execute("SELECT * FROM citizen_reports WHERE reporter_role = 'Volunteer' OR volunteer_id IS NOT NULL").fetchall()]
         for v in vols:
-            v["active_tasks"] = sum(1 for t in tasks if t["assigned_volunteer_id"] == v["id"] and t["status"] != "Completed")
-            v["completed_tasks"] = sum(1 for t in tasks if t["assigned_volunteer_id"] == v["id"] and t["status"] == "Completed")
+            v.pop("pin_hash", None)
+            v_tasks = [t for t in tasks if t["assigned_volunteer_id"] == v["id"]]
+            v["active_tasks"] = sum(1 for t in v_tasks if t["status"] not in ("Completed", "Escalated"))
+            v["completed_tasks"] = sum(1 for t in v_tasks if t["status"] == "Completed")
+            v["escalated_tasks"] = sum(1 for t in v_tasks if t["status"] == "Escalated")
+            v_reps = [r for r in reports if r.get("volunteer_id") == v["id"] or (r.get("reporter_name") or "").strip().lower() == v["name"].strip().lower()]
+            v["reports_submitted"] = len(v_reps)
+            v["reports_verified"] = sum(1 for r in v_reps if r["verification_status"] == "Verified")
         return {"volunteers": vols}
 
 
@@ -1773,30 +1870,31 @@ def create_volunteer(
         payload.mandal_code, payload.mandal_name,
     )
     coords = get_district_approx_coords(addr["district_name"])
-    # Rescue dept adds workers as Pending; District Authority creates them Verified
     ver_status = "Verified" if official["department"] == "District Authority" else "Pending"
+    pin = (payload.login_pin or "1234").strip()
     with db_session() as conn:
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM volunteers").fetchone()[0]
-        code = f"VOL-{max_id + 1:02d}"
+        code = _next_code(conn, "volunteers", "volunteer_code", "VOL-", 0, pad=2)
         cur = conn.execute(
             """
             INSERT INTO volunteers (
                 volunteer_code, name, phone, assigned_area, village,
                 state_code, state_name, district_code, district_name, mandal_code, mandal_name,
-                availability, verification_status, skills, lat, lng
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?)
+                availability, verification_status, skills, lat, lng, pin_hash, is_active
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?, ?, 1)
             """,
             (
                 code, payload.name.strip(), payload.phone.strip(), addr["district_name"],
                 addr["mandal_name"] or addr["district_name"],
                 addr["state_code"], addr["state_name"], addr["district_code"], addr["district_name"],
                 addr["mandal_code"], addr["mandal_name"], ver_status, payload.skills.strip(),
-                coords["lat"], coords["lng"],
+                coords["lat"], coords["lng"], hash_password(pin),
             ),
         )
         row = conn.execute("SELECT * FROM volunteers WHERE id = ?", (cur.lastrowid,)).fetchone()
-    log_audit(official, "ADD_WORKER", "RescueWorker", f"Added rescue worker {payload.name} ({ver_status})", code, _client_ip(request))
-    return {"volunteer": dict(row)}
+    v_out = dict(row)
+    v_out.pop("pin_hash", None)
+    log_audit(official, "ADD_WORKER", "RescueWorker", f"Added local volunteer {payload.name} ({code}, {ver_status})", code, _client_ip(request))
+    return {"volunteer": v_out, "login_id": code, "initial_pin": pin}
 
 
 @app.patch("/api/volunteers/{volunteer_id}")
@@ -1814,15 +1912,112 @@ def update_volunteer(
     with db_session() as conn:
         existing = conn.execute("SELECT * FROM volunteers WHERE id = ?", (volunteer_id,)).fetchone()
         if not existing:
-            raise HTTPException(status_code=404, detail="Rescue worker not found.")
+            raise HTTPException(status_code=404, detail="Volunteer not found.")
         updates = payload.model_dump(exclude_unset=True)
         if not updates:
-            return {"volunteer": dict(existing)}
+            d = dict(existing)
+            d.pop("pin_hash", None)
+            return {"volunteer": d}
         set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
         conn.execute(f"UPDATE volunteers SET {set_clause} WHERE id = ?", (*updates.values(), volunteer_id))
         row = conn.execute("SELECT * FROM volunteers WHERE id = ?", (volunteer_id,)).fetchone()
+    d = dict(row)
+    d.pop("pin_hash", None)
     log_audit(official, "UPDATE_WORKER", "RescueWorker", f"Updated {existing['name']} ({', '.join(updates.keys())})", existing["volunteer_code"], _client_ip(request))
-    return {"volunteer": dict(row)}
+    return {"volunteer": d}
+
+
+@app.post("/api/volunteers/{volunteer_id}/reset-pin")
+def reset_volunteer_pin(
+    volunteer_id: int,
+    payload: VolunteerPinResetInput,
+    request: Request,
+    official: Dict[str, Any] = Depends(require_departments("District Authority", "Rescue / NDRF-SDRF")),
+):
+    with db_session() as conn:
+        existing = conn.execute("SELECT * FROM volunteers WHERE id = ?", (volunteer_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Volunteer not found.")
+        conn.execute(
+            "UPDATE volunteers SET pin_hash = ? WHERE id = ?",
+            (hash_password(payload.new_pin.strip()), volunteer_id),
+        )
+    delete_sessions_for_volunteer(volunteer_id)
+    log_audit(official, "RESET_VOLUNTEER_PIN", "RescueWorker", f"Reset login PIN for {existing['name']}", existing["volunteer_code"], _client_ip(request))
+    return {"updated": True, "volunteer_code": existing["volunteer_code"]}
+
+
+@app.delete("/api/volunteers/{volunteer_id}")
+def delete_volunteer(
+    volunteer_id: int,
+    request: Request,
+    official: Dict[str, Any] = Depends(require_departments("District Authority", "Rescue / NDRF-SDRF")),
+):
+    with db_session() as conn:
+        existing = conn.execute("SELECT * FROM volunteers WHERE id = ?", (volunteer_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Volunteer not found.")
+        conn.execute(
+            "UPDATE volunteer_tasks SET assigned_volunteer_id = NULL, status = 'Pending', updated_at = ? WHERE assigned_volunteer_id = ? AND status NOT IN ('Completed', 'Escalated')",
+            (_now_str(), volunteer_id),
+        )
+        conn.execute("DELETE FROM volunteer_sessions WHERE volunteer_id = ?", (volunteer_id,))
+        conn.execute("DELETE FROM volunteers WHERE id = ?", (volunteer_id,))
+    log_audit(official, "REMOVE_WORKER", "RescueWorker", f"Removed volunteer {existing['name']} ({existing['volunteer_code']})", existing["volunteer_code"], _client_ip(request))
+    return {"deleted": True, "volunteer_code": existing["volunteer_code"]}
+
+
+@app.get("/api/volunteers/{volunteer_id}/analysis")
+def get_volunteer_analysis(
+    volunteer_id: int,
+    official: Dict[str, Any] = Depends(require_official),
+):
+    with db_session() as conn:
+        v = conn.execute("SELECT * FROM volunteers WHERE id = ?", (volunteer_id,)).fetchone()
+        if not v:
+            raise HTTPException(status_code=404, detail="Volunteer not found.")
+        v_dict = dict(v)
+        v_dict.pop("pin_hash", None)
+
+        tasks = [
+            _format_task_row(r)
+            for r in conn.execute(
+                "SELECT * FROM volunteer_tasks WHERE assigned_volunteer_id = ? ORDER BY id DESC",
+                (volunteer_id,),
+            ).fetchall()
+        ]
+        reports = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM citizen_reports
+                WHERE volunteer_id = ? OR (reporter_role = 'Volunteer' AND LOWER(reporter_name) = LOWER(?))
+                ORDER BY id DESC
+                """,
+                (volunteer_id, v["name"]),
+            ).fetchall()
+        ]
+    verified_reps = sum(1 for r in reports if r["verification_status"] == "Verified")
+    dismissed_reps = sum(1 for r in reports if r["verification_status"] == "Dismissed")
+    pending_reps = sum(1 for r in reports if r["verification_status"] == "Pending")
+    accuracy_pct = round((verified_reps / (verified_reps + dismissed_reps)) * 100) if (verified_reps + dismissed_reps) > 0 else None
+
+    return {
+        "volunteer": v_dict,
+        "summary": {
+            "total_tasks": len(tasks),
+            "active_tasks": sum(1 for t in tasks if t["status"] not in ("Completed", "Escalated")),
+            "completed_tasks": sum(1 for t in tasks if t["status"] == "Completed"),
+            "escalated_tasks": sum(1 for t in tasks if t["status"] == "Escalated"),
+            "reports_submitted": len(reports),
+            "reports_verified": verified_reps,
+            "reports_dismissed": dismissed_reps,
+            "reports_pending": pending_reps,
+            "verified_accuracy_pct": accuracy_pct,
+        },
+        "tasks": tasks,
+        "reports": reports,
+    }
 
 
 @app.get("/api/tasks")
@@ -1833,7 +2028,7 @@ def list_tasks(
 ):
     with db_session() as conn:
         query = """
-            SELECT vt.*, v.name as volunteer_name, v.verification_status as volunteer_verified,
+            SELECT vt.*, v.name as volunteer_name, v.volunteer_code, v.verification_status as volunteer_verified,
                    h.head_name as household_name, h.household_code, h.response_status as household_status,
                    h.district_code as household_district_code
             FROM volunteer_tasks vt
@@ -1850,7 +2045,7 @@ def list_tasks(
             params.append(status)
         query += " ORDER BY vt.id DESC"
         rows = conn.execute(query, params).fetchall()
-        return {"tasks": [dict(r) for r in rows]}
+        return {"tasks": [_format_task_row(r) for r in rows]}
 
 
 @app.post("/api/tasks")
@@ -1861,27 +2056,40 @@ def create_task(
 ):
     now = _now_str()
     with db_session() as conn:
+        vol_name = ""
         if payload.assigned_volunteer_id:
             vol = conn.execute("SELECT * FROM volunteers WHERE id = ?", (payload.assigned_volunteer_id,)).fetchone()
             if not vol or vol["verification_status"] != "Verified":
-                raise HTTPException(status_code=400, detail="Only verified rescue workers can be assigned.")
+                raise HTTPException(status_code=400, detail="Only verified volunteers can be assigned.")
+            vol_name = vol["name"]
 
-        max_id = conn.execute("SELECT COALESCE(MAX(id), 400) FROM volunteer_tasks").fetchone()[0]
-        code = f"TSK-{401 + max_id}"
+        code = _next_code(conn, "volunteer_tasks", "task_code", "TSK-", 400)
+        tl = _append_timeline(
+            "[]",
+            "Pending",
+            official["full_name"],
+            f"Assigned to {vol_name}" if vol_name else "Task created (unassigned)",
+            now,
+        )
         cur = conn.execute(
             """
             INSERT INTO volunteer_tasks (
                 task_code, household_id, report_id, alert_id, title, location, area,
                 assistance_description, priority, assigned_volunteer_id, status,
-                follow_up_notes, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', '', ?, ?)
+                follow_up_notes, issue_outcome, timeline_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', '', '', ?, ?, ?)
             """,
             (
                 code, payload.household_id, payload.report_id, payload.alert_id,
                 payload.title, payload.location, payload.area, payload.assistance_description,
-                payload.priority, payload.assigned_volunteer_id, now, now,
+                payload.priority, payload.assigned_volunteer_id, tl, now, now,
             ),
         )
+        if payload.report_id and payload.assigned_volunteer_id:
+            conn.execute(
+                "UPDATE citizen_reports SET assigned_volunteer_id = ? WHERE id = ?",
+                (payload.assigned_volunteer_id, payload.report_id),
+            )
         row = conn.execute(
             """
             SELECT vt.*, v.name as volunteer_name, h.head_name as household_name, h.household_code
@@ -1893,7 +2101,7 @@ def create_task(
             (cur.lastrowid,),
         ).fetchone()
     log_audit(official, "ASSIGN_RESCUE", "RescueVisit", f"Created {code}: {payload.title}", code, _client_ip(request))
-    return {"task": dict(row)}
+    return {"task": _format_task_row(row)}
 
 
 @app.patch("/api/tasks/{task_id}")
@@ -1912,18 +2120,35 @@ def update_task(
         new_status = payload.status or existing["status"]
         new_vol_id = payload.assigned_volunteer_id if payload.assigned_volunteer_id is not None else existing["assigned_volunteer_id"]
         new_notes = payload.follow_up_notes if payload.follow_up_notes is not None else existing["follow_up_notes"]
+        new_outcome = payload.issue_outcome if payload.issue_outcome is not None else (existing["issue_outcome"] or "")
+
+        en_route_at = existing["en_route_at"] or (now if new_status == "On the Way" else "")
+        reached_at = existing["reached_at"] or (now if new_status in ("Reached", "In Progress") else "")
+        completed_at = now if new_status in ("Completed", "Escalated") else (existing["completed_at"] or "")
+        tl = _append_timeline(
+            existing["timeline_json"] or "[]",
+            new_status,
+            official["full_name"],
+            new_notes or new_outcome or f"Status updated to {new_status}",
+            now,
+        )
 
         conn.execute(
-            "UPDATE volunteer_tasks SET status = ?, assigned_volunteer_id = ?, follow_up_notes = ?, updated_at = ? WHERE id = ?",
-            (new_status, new_vol_id, new_notes, now, task_id),
+            """
+            UPDATE volunteer_tasks
+            SET status = ?, assigned_volunteer_id = ?, follow_up_notes = ?, issue_outcome = ?,
+                en_route_at = ?, reached_at = ?, completed_at = ?, timeline_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_status, new_vol_id, new_notes, new_outcome, en_route_at, reached_at, completed_at, tl, now, task_id),
         )
 
         if new_vol_id is not None:
-            if new_status in ("Accepted", "In Progress"):
+            if new_status in ("Accepted", "On the Way", "Reached", "In Progress"):
                 conn.execute("UPDATE volunteers SET availability = 'On Task' WHERE id = ?", (new_vol_id,))
-            elif new_status == "Completed":
+            elif new_status in ("Completed", "Escalated"):
                 other_active = conn.execute(
-                    "SELECT COUNT(*) FROM volunteer_tasks WHERE assigned_volunteer_id = ? AND status IN ('Accepted', 'In Progress') AND id != ?",
+                    "SELECT COUNT(*) FROM volunteer_tasks WHERE assigned_volunteer_id = ? AND status IN ('Accepted', 'On the Way', 'Reached', 'In Progress') AND id != ?",
                     (new_vol_id, task_id),
                 ).fetchone()[0]
                 if other_active == 0:
@@ -1956,7 +2181,239 @@ def update_task(
             (task_id,),
         ).fetchone()
     log_audit(official, "UPDATE_VISIT", "RescueVisit", f"Updated {existing['task_code']} to {new_status}", existing["task_code"], _client_ip(request))
-    return {"task": dict(row)}
+    return {"task": _format_task_row(row)}
+
+
+# ---------------- DEDICATED LOCAL VOLUNTEER PORTAL APIs ----------------
+
+@app.post("/api/volunteer-auth/login")
+def volunteer_login(payload: VolunteerLoginInput, request: Request):
+    ip = _client_ip(request)
+    ident = payload.identifier.strip()
+    check_rate_limit(f"vollogin:{ip}:{ident.lower()}", max_requests=12, window_seconds=300)
+    digits = "".join(ch for ch in ident if ch.isdigit())
+
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM volunteers WHERE is_active = 1 AND UPPER(volunteer_code) = ?",
+            (ident.upper(),),
+        ).fetchone()
+        if not row and len(digits) >= 6:
+            row = conn.execute(
+                "SELECT * FROM volunteers WHERE is_active = 1 AND REPLACE(REPLACE(REPLACE(phone, '-', ''), ' ', ''), '+', '') LIKE ?",
+                (f"%{digits[-10:]}",),
+            ).fetchone()
+
+    if not row or not row["pin_hash"] or not verify_password(payload.pin.strip(), row["pin_hash"]):
+        raise HTTPException(
+            status_code=401,
+            detail="Volunteer ID / phone number or PIN is incorrect. Ask your District Officer if you need a PIN reset.",
+        )
+    sess = create_volunteer_session(row["id"])
+    v_out = dict(row)
+    v_out.pop("pin_hash", None)
+    return {"token": sess["token"], "expires_at": sess["expires_at"], "volunteer": v_out}
+
+
+@app.post("/api/volunteer-auth/logout")
+def volunteer_logout(authorization: Optional[str] = Header(default=None)):
+    tok = _extract_bearer(authorization)
+    if tok:
+        delete_volunteer_session(tok)
+    return {"status": "logged_out"}
+
+
+@app.get("/api/volunteer-portal/me")
+def volunteer_portal_me(volunteer: Dict[str, Any] = Depends(require_volunteer)):
+    with db_session() as conn:
+        tasks = [
+            _format_task_row(r)
+            for r in conn.execute(
+                """
+                SELECT vt.*, h.head_name as household_name, h.household_code,
+                       h.phone as household_phone, h.response_status as household_status
+                FROM volunteer_tasks vt
+                LEFT JOIN households h ON vt.household_id = h.id
+                WHERE vt.assigned_volunteer_id = ?
+                ORDER BY CASE WHEN vt.status IN ('Completed', 'Escalated') THEN 1 ELSE 0 END, vt.id DESC
+                """,
+                (volunteer["id"],),
+            ).fetchall()
+        ]
+        reports = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM citizen_reports
+                WHERE volunteer_id = ? OR (reporter_role = 'Volunteer' AND LOWER(reporter_name) = LOWER(?))
+                ORDER BY id DESC
+                """,
+                (volunteer["id"], volunteer["name"]),
+            ).fetchall()
+        ]
+        shelters = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, name, kind, district_code, district_name, mandal_name, village_name, capacity, occupied, status, description FROM incident_locations WHERE kind IN ('Shelter', 'Assistance Point') AND status != 'Closed' ORDER BY CASE WHEN district_code = ? THEN 0 ELSE 1 END, id ASC",
+                (volunteer["district_code"],),
+            ).fetchall()
+        ]
+    return {
+        "volunteer": volunteer,
+        "summary": {
+            "active_tasks": sum(1 for t in tasks if t["status"] not in ("Completed", "Escalated")),
+            "completed_tasks": sum(1 for t in tasks if t["status"] == "Completed"),
+            "reports_submitted": len(reports),
+        },
+        "tasks": tasks,
+        "reports": reports,
+        "shelters": shelters,
+    }
+
+
+@app.patch("/api/volunteer-portal/availability")
+def volunteer_update_availability(
+    payload: VolunteerAvailabilityInput,
+    volunteer: Dict[str, Any] = Depends(require_volunteer),
+):
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE volunteers SET availability = ? WHERE id = ?",
+            (payload.availability, volunteer["id"]),
+        )
+        row = conn.execute("SELECT * FROM volunteers WHERE id = ?", (volunteer["id"],)).fetchone()
+    v_out = dict(row)
+    v_out.pop("pin_hash", None)
+    return {"volunteer": v_out}
+
+
+@app.patch("/api/volunteer-portal/tasks/{task_id}")
+def volunteer_update_own_task(
+    task_id: int,
+    payload: VolunteerTaskUpdate,
+    volunteer: Dict[str, Any] = Depends(require_volunteer),
+):
+    now = _now_str()
+    with db_session() as conn:
+        existing = conn.execute("SELECT * FROM volunteer_tasks WHERE id = ?", (task_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Assigned task not found.")
+        if existing["assigned_volunteer_id"] != volunteer["id"]:
+            raise HTTPException(status_code=403, detail="You can only update tasks assigned to you.")
+
+        new_status = payload.status or existing["status"]
+        new_notes = payload.follow_up_notes if payload.follow_up_notes is not None else existing["follow_up_notes"]
+        new_outcome = payload.issue_outcome if payload.issue_outcome is not None else (existing["issue_outcome"] or "")
+        en_route_at = existing["en_route_at"] or (now if new_status == "On the Way" else "")
+        reached_at = existing["reached_at"] or (now if new_status in ("Reached", "In Progress") else "")
+        completed_at = now if new_status in ("Completed", "Escalated") else (existing["completed_at"] or "")
+        tl = _append_timeline(
+            existing["timeline_json"] or "[]",
+            new_status,
+            f"{volunteer['name']} ({volunteer['volunteer_code']})",
+            new_notes or new_outcome or f"Volunteer marked: {new_status}",
+            now,
+        )
+
+        conn.execute(
+            """
+            UPDATE volunteer_tasks
+            SET status = ?, follow_up_notes = ?, issue_outcome = ?,
+                en_route_at = ?, reached_at = ?, completed_at = ?,
+                timeline_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_status, new_notes, new_outcome, en_route_at, reached_at, completed_at, tl, now, task_id),
+        )
+
+        if new_status in ("Accepted", "On the Way", "Reached", "In Progress"):
+            conn.execute("UPDATE volunteers SET availability = 'On Task' WHERE id = ?", (volunteer["id"],))
+        elif new_status in ("Completed", "Escalated"):
+            other_active = conn.execute(
+                "SELECT COUNT(*) FROM volunteer_tasks WHERE assigned_volunteer_id = ? AND status IN ('Accepted', 'On the Way', 'Reached', 'In Progress') AND id != ?",
+                (volunteer["id"], task_id),
+            ).fetchone()[0]
+            if other_active == 0:
+                conn.execute("UPDATE volunteers SET availability = 'Available' WHERE id = ?", (volunteer["id"],))
+
+        if existing["household_id"] and payload.household_status_update:
+            hh_id = existing["household_id"]
+            need = new_notes if payload.household_status_update == "Assistance Required" else ""
+            conn.execute(
+                "UPDATE households SET response_status = ?, assistance_need = ?, last_updated = ? WHERE id = ?",
+                (payload.household_status_update, need, now, hh_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO household_responses (
+                    household_id, alert_id, status, response_channel, message, updated_by, created_at
+                ) VALUES (?, ?, ?, 'Volunteer Field Visit', ?, ?, ?)
+                """,
+                (
+                    hh_id, existing["alert_id"], payload.household_status_update,
+                    new_notes or f"Updated by volunteer {volunteer['name']}: {new_status}",
+                    f"{volunteer['name']} ({volunteer['volunteer_code']})", now,
+                ),
+            )
+
+        if existing["report_id"] and new_status == "Completed":
+            conn.execute(
+                "UPDATE citizen_reports SET verification_status = 'Verified' WHERE id = ? AND verification_status = 'Pending'",
+                (existing["report_id"],),
+            )
+
+        row = conn.execute("SELECT * FROM volunteer_tasks WHERE id = ?", (task_id,)).fetchone()
+    return {"task": _format_task_row(row)}
+
+
+@app.post("/api/volunteer-portal/reports")
+def volunteer_submit_field_report(
+    payload: VolunteerFieldReportInput,
+    request: Request,
+    volunteer: Dict[str, Any] = Depends(require_volunteer),
+):
+    check_rate_limit(f"volrep:{_client_ip(request)}", max_requests=30, window_seconds=60)
+    now = _now_str()
+    addr = _hydrate_admin(
+        payload.state_code or volunteer["state_code"] or "36",
+        payload.state_name or volunteer["state_name"] or "Telangana",
+        payload.district_code or volunteer["district_code"],
+        payload.district_name or volunteer["district_name"],
+        payload.mandal_code or volunteer["mandal_code"],
+        payload.mandal_name or volunteer["mandal_name"],
+        payload.village_code,
+        payload.village_name,
+    )
+    v_display = addr["village_name"] or addr["mandal_name"] or addr["district_name"]
+    d_display = addr["district_name"] or "Telangana"
+    coords = get_district_approx_coords(d_display)
+    ai = classify_report_text(payload.description, v_display, d_display)
+
+    with db_session() as conn:
+        code = _next_code(conn, "citizen_reports", "report_code", "REP-", 300)
+        cur = conn.execute(
+            """
+            INSERT INTO citizen_reports (
+                report_code, reporter_name, reporter_role, volunteer_id, phone, village, area,
+                state_code, state_name, district_code, district_name,
+                mandal_code, mandal_name, village_code, village_name, house_address,
+                lat, lng, description, reported_category, ai_suggested_category,
+                ai_severity, ai_explanation, ai_confidence, is_flagged_incomplete,
+                flag_reason, verification_status, created_at
+            ) VALUES (?, ?, 'Volunteer', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)
+            """,
+            (
+                code, volunteer["name"], volunteer["id"], volunteer["phone"], v_display, d_display,
+                addr["state_code"], addr["state_name"], addr["district_code"], addr["district_name"],
+                addr["mandal_code"], addr["mandal_name"], addr["village_code"], addr["village_name"],
+                payload.house_address.strip(), coords["lat"], coords["lng"], payload.description.strip(),
+                payload.reported_category, ai["ai_suggested_category"], ai["ai_severity"],
+                ai["ai_explanation"], ai["ai_confidence"], ai["is_flagged_incomplete"], ai["flag_reason"], now,
+            ),
+        )
+        recompute_duplicate_groups(conn)
+        row = conn.execute("SELECT * FROM citizen_reports WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return {"report": dict(row)}
 
 
 # ---------------- SAFE SHELTERS CRUD ----------------

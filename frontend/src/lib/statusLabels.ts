@@ -65,24 +65,39 @@ const ALERT_STATUS_MAP: Record<string, Record<Lang, string>> = {
 
 const TASK_STATUS_MAP: Record<string, Record<Lang, string>> = {
   Pending: {
-    English: 'Assigned — Waiting for Rescue Worker to Accept',
-    Telugu: 'కేటాయించబడింది — రెస్క్యూ కార్యకర్త అంగీకారం కోసం ఉంది',
-    Hindi: 'सौंपा गया — बचाव कर्मी की स्वीकृति का इंतज़ार',
+    English: 'Assigned — Waiting for Volunteer to Accept',
+    Telugu: 'కేటాయించబడింది — వాలంటీర్ అంగీకారం కోసం ఉంది',
+    Hindi: 'सौंपा गया — स्वयंसेवक की स्वीकृति का इंतज़ार',
   },
   Accepted: {
-    English: 'Accepted by Rescue Worker',
-    Telugu: 'రెస్క్యూ కార్యకర్త అంగీకరించారు',
-    Hindi: 'बचाव कर्मी द्वारा स्वीकार किया गया',
+    English: 'Accepted — Preparing to Leave',
+    Telugu: 'అంగీకరించబడింది — బయలుదేరడానికి సిద్ధం',
+    Hindi: 'स्वीकार किया गया — निकलने की तैयारी',
+  },
+  'On the Way': {
+    English: 'On the Way to Location',
+    Telugu: 'ప్రదేశానికి దారిలో ఉన్నారు',
+    Hindi: 'स्थान के रास्ते में हैं',
+  },
+  Reached: {
+    English: 'Reached the Location',
+    Telugu: 'ప్రదేశానికి చేరుకున్నారు',
+    Hindi: 'स्थान पर पहुँच गए हैं',
   },
   'In Progress': {
-    English: 'Rescue Team Is On the Way / Visiting Now',
-    Telugu: 'రెస్క్యూ బృందం దారిలో ఉంది / సందర్శిస్తోంది',
-    Hindi: 'बचाव दल रास्ते में है / परिवार से मिल रहा है',
+    English: 'Helping the Family / Working on Issue',
+    Telugu: 'కుటుంబానికి సహాయం చేస్తున్నారు',
+    Hindi: 'परिवार की मदद / कार्य जारी है',
   },
   Completed: {
-    English: 'Visit Finished and Updated',
-    Telugu: 'సందర్శన పూర్తయింది',
-    Hindi: 'मुलाक़ात पूरी हो गई',
+    English: 'Resolved & Finished',
+    Telugu: 'పరిష్కరించబడింది & పూర్తయింది',
+    Hindi: 'समाधान पूरा हुआ',
+  },
+  Escalated: {
+    English: 'Needs Heavy Rescue — Escalated to Officer',
+    Telugu: 'పెద్ద రెస్క్యూ అవసరం — అధికారికి తెలియజేశారు',
+    Hindi: 'अतिरिक्त बचाव चाहिए — अधिकारी को भेजा गया',
   },
 };
 

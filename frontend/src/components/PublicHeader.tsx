@@ -86,14 +86,22 @@ export const PublicHeader: React.FC = () => {
           </Link>
 
           <Link
+            to="/volunteer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-semibold hover:bg-emerald-100 transition whitespace-nowrap"
+          >
+            <span className="hidden sm:inline">Volunteer Portal</span>
+            <span className="sm:hidden">Volunteer</span>
+          </Link>
+
+          <Link
             to={official ? '/admin' : '/login'}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F2942] text-white text-xs font-semibold hover:bg-[#193d5f] transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F2942] text-white text-xs font-semibold hover:bg-[#193d5f] transition whitespace-nowrap"
           >
             <Lock className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">
-              {official ? t.commandDeskBtn : t.officialLogin}
+              {official ? t.commandDeskBtn : 'Officer Login'}
             </span>
-            <span className="sm:hidden">{official ? 'Dashboard' : 'Login'}</span>
+            <span className="sm:hidden">{official ? 'Admin' : 'Officer'}</span>
           </Link>
         </div>
       </div>

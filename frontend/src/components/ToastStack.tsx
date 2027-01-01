@@ -11,9 +11,9 @@ export const ToastStack: React.FC = () => {
       role="status"
       aria-live="polite"
       aria-atomic="false"
-      className="fixed bottom-4 right-4 z-[60] space-y-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"
+      className="fixed top-16 right-4 z-[70] space-y-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"
     >
-      {toasts.map((t) => {
+      {toasts.slice(-2).map((t) => {
         const tone =
           t.type === 'success'
             ? 'border-emerald-300 text-slate-900'

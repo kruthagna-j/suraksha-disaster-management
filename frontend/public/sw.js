@@ -1,6 +1,6 @@
 /* SURAKSHA Offline-First Service Worker */
-const CACHE_NAME = 'suraksha-offline-v3';
-const SHELL_URLS = ['/', '/offline-help', '/manifest.json', '/icon.svg'];
+const CACHE_NAME = 'suraksha-offline-v4';
+const SHELL_URLS = ['/', '/offline-help', '/volunteer', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

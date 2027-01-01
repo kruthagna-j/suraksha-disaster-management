@@ -213,4 +213,87 @@ def get_permissions_for_department(department: str) -> Dict[str, bool]:
         "can_view_audit_log": department == "District Authority",
         "can_export_reports": department in ("District Authority", "IMD / Weather", "Rescue / NDRF-SDRF"),
         "can_clear_or_reset_cases": department == "District Authority",
+        "can_remove_volunteers": department in ("District Authority", "Rescue / NDRF-SDRF"),
     }
+
+
+# ---------------- SEPARATE VOLUNTEER SESSION AUTH ----------------
+
+def _sanitize_volunteer(row: Any) -> Dict[str, Any]:
+    return {
+        "id": row["id"],
+        "volunteer_code": row["volunteer_code"],
+        "name": row["name"],
+        "phone": row["phone"],
+        "assigned_area": row["assigned_area"],
+        "village": row["village"],
+        "state_code": row["state_code"],
+        "state_name": row["state_name"],
+        "district_code": row["district_code"],
+        "district_name": row["district_name"],
+        "mandal_code": row["mandal_code"],
+        "mandal_name": row["mandal_name"],
+        "availability": row["availability"],
+        "verification_status": row["verification_status"],
+        "skills": row["skills"],
+        "is_active": bool(row["is_active"]) if "is_active" in row.keys() else True,
+    }
+
+
+def create_volunteer_session(volunteer_id: int) -> Dict[str, str]:
+    token = "vol_" + secrets.token_urlsafe(32)
+    now = datetime.now()
+    expires = now + timedelta(hours=24)
+    with db_session() as conn:
+        conn.execute("DELETE FROM volunteer_sessions WHERE expires_at < ?", (now.strftime("%Y-%m-%d %H:%M:%S"),))
+        conn.execute(
+            "INSERT INTO volunteer_sessions (token_hash, volunteer_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (
+                _hash_token(token),
+                volunteer_id,
+                now.strftime("%Y-%m-%d %H:%M:%S"),
+                expires.strftime("%Y-%m-%d %H:%M:%S"),
+            ),
+        )
+    return {"token": token, "expires_at": expires.strftime("%Y-%m-%d %H:%M:%S")}
+
+
+def delete_volunteer_session(token: str) -> None:
+    if not token:
+        return
+    with db_session() as conn:
+        conn.execute("DELETE FROM volunteer_sessions WHERE token_hash = ?", (_hash_token(token),))
+
+
+def delete_sessions_for_volunteer(volunteer_id: int) -> None:
+    with db_session() as conn:
+        conn.execute("DELETE FROM volunteer_sessions WHERE volunteer_id = ?", (volunteer_id,))
+
+
+def require_volunteer(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    token = _extract_bearer(authorization)
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Please sign in with your Volunteer ID (or phone number) and PIN.",
+        )
+    token_hash = _hash_token(token)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT v.*, s.expires_at
+            FROM volunteer_sessions s
+            JOIN volunteers v ON v.id = s.volunteer_id
+            WHERE s.token_hash = ? AND v.is_active = 1
+            """,
+            (token_hash,),
+        ).fetchone()
+        if not row or row["expires_at"] < now_str:
+            if row:
+                conn.execute("DELETE FROM volunteer_sessions WHERE token_hash = ?", (token_hash,))
+            raise HTTPException(
+                status_code=401,
+                detail="Your volunteer session expired. Please sign in again.",
+            )
+        return _sanitize_volunteer(row)

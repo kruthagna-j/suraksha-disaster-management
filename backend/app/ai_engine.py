@@ -125,11 +125,14 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 def recompute_duplicate_groups(conn) -> None:
     """
-    Groups citizen reports with the same AI category within 3.5 km or same village.
-    Never discards reports—updates duplicate_group_id and duplicate_count for officer review.
+    Groups citizen reports with the same category in the exact same village/mandal,
+    or within 3.5 km ONLY when distinct non-centroid GPS coordinates are present.
     """
     rows = conn.execute(
-        "SELECT id, village, lat, lng, ai_suggested_category FROM citizen_reports ORDER BY id ASC"
+        """
+        SELECT id, village, village_code, mandal_code, district_code, lat, lng, ai_suggested_category
+        FROM citizen_reports ORDER BY id ASC
+        """
     ).fetchall()
     reports = [dict(r) for r in rows]
     groups: List[List[Dict[str, Any]]] = []
@@ -139,9 +142,23 @@ def recompute_duplicate_groups(conn) -> None:
         for grp in groups:
             rep0 = grp[0]
             same_cat = rep["ai_suggested_category"] == rep0["ai_suggested_category"]
-            same_village = rep["village"].strip().lower() == rep0["village"].strip().lower()
-            dist = haversine_km(rep["lat"], rep["lng"], rep0["lat"], rep0["lng"])
-            if same_cat and (same_village or dist <= 3.5):
+            if not same_cat:
+                continue
+            vcode_a = (rep.get("village_code") or "").strip()
+            vcode_b = (rep0.get("village_code") or "").strip()
+            mcode_a = (rep.get("mandal_code") or "").strip()
+            mcode_b = (rep0.get("mandal_code") or "").strip()
+            if vcode_a and vcode_b:
+                same_place = vcode_a == vcode_b
+            elif mcode_a and mcode_b:
+                same_place = (mcode_a == mcode_b) and (
+                    rep["village"].strip().lower() == rep0["village"].strip().lower()
+                )
+            else:
+                same_village = rep["village"].strip().lower() == rep0["village"].strip().lower()
+                dist = haversine_km(rep["lat"], rep["lng"], rep0["lat"], rep0["lng"])
+                same_place = same_village and dist <= 3.5
+            if same_place:
                 grp.append(rep)
                 placed = True
                 break
@@ -203,16 +220,30 @@ def calculate_household_priority(
         score += 10
         factors.append({"factor": f"Senior Resident (Age {age})", "points": 10})
 
-    # Active disaster severity in household's area/village
-    area_alerts = [
-        a
-        for a in active_alerts
-        if a.get("status") == "Published"
-        and (
+    # Active disaster severity matching LGD administrative codes first
+    hh_dc = (household.get("district_code") or "").strip()
+    hh_mc = (household.get("mandal_code") or "").strip()
+    hh_vc = (household.get("village_code") or "").strip()
+    area_alerts = []
+    for a in active_alerts:
+        if a.get("status") != "Published":
+            continue
+        a_dc = (a.get("district_code") or "").strip()
+        a_mc = (a.get("mandal_code") or "").strip()
+        a_vc = (a.get("village_code") or "").strip()
+        if not a_dc:
+            area_alerts.append(a)
+        elif hh_dc and a_dc == hh_dc:
+            if a_vc and hh_vc and a_vc != hh_vc:
+                continue
+            if a_mc and hh_mc and a_mc != hh_mc:
+                continue
+            area_alerts.append(a)
+        elif not hh_dc and (
             a.get("area", "").lower() == household.get("area", "").lower()
-            or a.get("village", "").lower() in (household.get("village", "").lower(), "all villages")
-        )
-    ]
+            or a.get("village", "").lower() == household.get("village", "").lower()
+        ):
+            area_alerts.append(a)
     highest_sev = "None"
     sev_pts = 0
     for a in area_alerts:
@@ -454,7 +485,7 @@ def generate_ai_insights(
                     "severity": "High" if cnt >= 3 else "Medium",
                     "title": f"{cnt} {cat} reports clustered in {village}",
                     "detail": f"Multiple citizen/volunteer reports point to {cat.lower()} impact in {village}. Recommend officer verification and checking duplicate group details.",
-                    "action_route": "/ai-intelligence",
+                    "action_route": "/admin/people?tab=incoming",
                     "action_label": "Inspect Reports",
                 }
             )
@@ -475,7 +506,7 @@ def generate_ai_insights(
                 "severity": "High",
                 "title": f"{len(follow_ups)} high-priority households require urgent follow-up",
                 "detail": f"Top priority: {top['head_name']} ({top['household_code']}, {top['village']}) — {top['response_status']}, Priority Score {top['priority_score']}/100.",
-                "action_route": "/volunteers",
+                "action_route": "/admin/rescue",
                 "action_label": "Assign Volunteer",
             }
         )
@@ -503,7 +534,7 @@ def generate_ai_insights(
                         "severity": "Medium",
                         "title": f"Low confirmation rate in {v} ({rate}% confirmed safe)",
                         "detail": f"{st['no_resp']} of {st['total']} registered households in {v} have not confirmed safety. Consider voice/SMS re-dispatch or volunteer door-to-door check.",
-                        "action_route": "/households",
+                        "action_route": "/admin/people?tab=households",
                         "action_label": "View Households",
                     }
                 )
@@ -521,7 +552,7 @@ def generate_ai_insights(
                 "severity": "Medium",
                 "title": f"{len(unassigned_tasks)} pending task(s) can be matched with {len(avail_vols)} available volunteers",
                 "detail": f"Verified responders including {avail_vols[0]['name']} ({avail_vols[0]['village']}) are currently available for dispatch.",
-                "action_route": "/volunteers",
+                "action_route": "/admin/rescue",
                 "action_label": "Coordinate Tasks",
             }
         )
@@ -533,7 +564,7 @@ def generate_ai_insights(
                 "severity": "Low",
                 "title": f"{len(avail_vols)} verified volunteers ready near affected zones",
                 "detail": f"Nearest available responder: {avail_vols[0]['name']} stationed in {avail_vols[0]['village']} ({avail_vols[0]['assigned_area']}).",
-                "action_route": "/volunteers",
+                "action_route": "/admin/rescue",
                 "action_label": "Dispatch Team",
             }
         )
@@ -546,8 +577,8 @@ def generate_ai_insights(
                 "severity": "Low",
                 "title": "All monitored zones are currently stable",
                 "detail": "No unaddressed high-severity report clusters or unassigned critical tasks detected.",
-                "action_route": "/analytics",
-                "action_label": "View Analytics",
+                "action_route": "/admin",
+                "action_label": "Open Dashboard",
             }
         )
 

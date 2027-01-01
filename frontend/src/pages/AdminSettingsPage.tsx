@@ -9,6 +9,8 @@ import {
   ExternalLink,
   RefreshCw,
   Server,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { api, OfficialUser } from '../api/client';
 import { useApp } from '../context/AppContext';
@@ -43,10 +45,12 @@ const EXPORT_DATASETS = [
 ];
 
 export const AdminSettingsPage: React.FC = () => {
-  const { official, notify } = useApp();
+  const { official, notify, triggerRefresh } = useApp();
   const perms = official?.permissions;
   const canManageOfficers = !!perms?.can_manage_officers;
   const canViewAudit = !!perms?.can_view_audit_log;
+  const canResetDemo = !!perms?.can_clear_or_reset_cases;
+  const [dataBusy, setDataBusy] = useState(false);
 
   const [tab, setTab] = useState<Tab>('account');
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
@@ -166,6 +170,44 @@ export const AdminSettingsPage: React.FC = () => {
       notify('success', `Downloaded ${dataset} CSV.`);
     } catch (err: any) {
       notify('error', err.message);
+    }
+  };
+
+  const handleLoadSampleData = async () => {
+    if (
+      !window.confirm(
+        'WARNING: This replaces current cases with clearly labeled Telangana sample families, warnings, reports, and volunteer tasks (your officer logins stay active). Continue?'
+      )
+    )
+      return;
+    setDataBusy(true);
+    try {
+      await api.resetSampleData();
+      notify('success', 'Sample demonstration records loaded across all dashboards.');
+      triggerRefresh();
+    } catch (err: any) {
+      notify('error', err.message || 'Could not load sample records.');
+    } finally {
+      setDataBusy(false);
+    }
+  };
+
+  const handleClearAllCases = async () => {
+    if (
+      !window.confirm(
+        'Delete ALL families, citizen/volunteer reports, warnings, calls, relay codes, shelters, and tasks? Officer logins and Telangana location data remain safe.'
+      )
+    )
+      return;
+    setDataBusy(true);
+    try {
+      await api.clearAllCases();
+      notify('success', 'All case records cleared. System is clean.');
+      triggerRefresh();
+    } catch (err: any) {
+      notify('error', err.message || 'Could not clear cases.');
+    } finally {
+      setDataBusy(false);
     }
   };
 
@@ -370,6 +412,35 @@ export const AdminSettingsPage: React.FC = () => {
               )}
             </div>
           </div>
+
+          {canResetDemo && (
+            <div className="card-clean p-5 border-amber-300 bg-amber-50/40 space-y-3">
+              <div>
+                <h2 className="text-base font-extrabold text-amber-950">Demo &amp; Testing Data Tools (Separate from Daily Controls)</h2>
+                <p className="text-xs text-amber-900/80 mt-0.5">
+                  Moved out of the main sidebar so officers never trigger these accidentally. Use only for presentations, videos, or resetting after testing.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <button
+                  disabled={dataBusy}
+                  onClick={handleLoadSampleData}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F2942] hover:bg-[#193d5f] text-white text-xs font-bold disabled:opacity-60"
+                >
+                  <RotateCcw className={`w-4 h-4 ${dataBusy ? 'animate-spin' : ''}`} />
+                  Load Sample Records (For Demo Video)
+                </button>
+                <button
+                  disabled={dataBusy}
+                  onClick={handleClearAllCases}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-red-300 text-red-700 hover:bg-red-50 text-xs font-bold disabled:opacity-60"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Clear All Cases (Start Clean)
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

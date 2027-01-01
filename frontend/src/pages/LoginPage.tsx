@@ -65,31 +65,32 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] flex flex-col lg:flex-row">
-      <div className="lg:w-[44%] bg-[#0F2942] text-white p-8 lg:p-12 flex flex-col justify-between">
+    <div className="min-h-screen bg-[#F4F7FA] flex flex-col lg:flex-row">
+      <div className="lg:w-[42%] bg-[#0F2942] text-white p-6 lg:p-10 flex flex-col justify-between">
         <div>
-          <Link to="/" className="inline-flex items-center gap-2 text-xs text-slate-300 hover:text-white mb-10">
+          <Link to="/" className="inline-flex items-center gap-2 text-xs text-slate-300 hover:text-white mb-6">
             <ArrowLeft className="w-4 h-4" /> Back to Family Safety Home Screen
           </Link>
 
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
-              <ShieldCheck className="w-7 h-7 text-emerald-400" />
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center">
+              <ShieldCheck className="w-6 h-6 text-emerald-400" />
             </div>
             <div>
-              <div className="text-2xl font-extrabold tracking-tight">SURAKSHA</div>
+              <div className="text-xl font-extrabold tracking-tight">SURAKSHA</div>
               <div className="text-xs text-slate-300">Government Officer Portal</div>
             </div>
           </div>
 
-          <h1 className="text-2xl lg:text-3xl font-extrabold leading-tight">
+          <h1 className="text-xl lg:text-2xl font-extrabold leading-tight">
             Only for Authorized Government Officers
           </h1>
-          <p className="text-sm text-slate-200 mt-3 leading-relaxed max-w-md">
-            This login is strictly for weather officers, district authorities, and rescue coordinators. Families and villagers do <strong>not</strong> need to sign in — they can go back to the home screen or call <strong>112</strong> or <strong>1077</strong>.
+          <p className="text-xs sm:text-sm text-slate-200 mt-2 leading-relaxed max-w-md">
+            For weather officers, district authorities, and rescue coordinators. Citizens can go back or call <strong>112</strong> / <strong>1077</strong>. Local volunteers can use the{' '}
+            <Link to="/volunteer" className="text-emerald-300 underline font-bold">Volunteer Portal</Link>.
           </p>
 
-          <div className="mt-8 space-y-3 max-w-md">
+          <div className="mt-6 space-y-2.5 max-w-md hidden sm:block">
             <div className="flex items-center gap-3 p-3.5 rounded-xl bg-white/10 border border-white/10">
               <CloudRain className="w-5 h-5 text-sky-300 shrink-0" />
               <div className="text-xs">

@@ -56,11 +56,14 @@ export const AdminMapPage: React.FC = () => {
     };
   }, []);
 
+  const lastDistrictRef = useRef<string | null>(null);
+
   useEffect(() => {
     const g = groupObj.current;
     if (!g || !data) return;
-    if (data.center && mapObj.current) {
+    if (data.center && mapObj.current && lastDistrictRef.current !== selectedDistrictCode) {
       mapObj.current.setView([data.center.lat, data.center.lng], data.zoom || 7, { animate: true });
+      lastDistrictRef.current = selectedDistrictCode;
     }
     g.clearLayers();
 

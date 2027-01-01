@@ -96,6 +96,61 @@ def _migrate_alerts_allow_cancelled(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_volunteer_tasks_lifecycle(conn: sqlite3.Connection) -> None:
+    """Extend volunteer_tasks status CHECK to include 'On the Way', 'Reached', 'Escalated' and tracking columns."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='volunteer_tasks'"
+    ).fetchone()
+    if not row or not row["sql"]:
+        return
+    if "'On the Way'" in row["sql"] and "'Reached'" in row["sql"] and "'Escalated'" in row["sql"]:
+        return
+    conn.executescript(
+        """
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE volunteer_tasks_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_code TEXT NOT NULL UNIQUE,
+            household_id INTEGER,
+            report_id INTEGER,
+            alert_id INTEGER,
+            title TEXT NOT NULL,
+            location TEXT NOT NULL,
+            area TEXT NOT NULL,
+            assistance_description TEXT NOT NULL,
+            priority TEXT NOT NULL DEFAULT 'High'
+                CHECK(priority IN ('Critical', 'High', 'Medium', 'Low')),
+            assigned_volunteer_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'Pending'
+                CHECK(status IN ('Pending', 'Accepted', 'On the Way', 'Reached', 'In Progress', 'Completed', 'Escalated')),
+            follow_up_notes TEXT DEFAULT '',
+            issue_outcome TEXT DEFAULT '',
+            en_route_at TEXT DEFAULT '',
+            reached_at TEXT DEFAULT '',
+            completed_at TEXT DEFAULT '',
+            timeline_json TEXT DEFAULT '[]',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE SET NULL,
+            FOREIGN KEY (assigned_volunteer_id) REFERENCES volunteers(id) ON DELETE SET NULL
+        );
+        INSERT INTO volunteer_tasks_new (
+            id, task_code, household_id, report_id, alert_id, title, location, area,
+            assistance_description, priority, assigned_volunteer_id, status,
+            follow_up_notes, created_at, updated_at
+        )
+        SELECT
+            id, task_code, household_id, report_id, alert_id, title, location, area,
+            assistance_description, priority, assigned_volunteer_id, status,
+            follow_up_notes, created_at, updated_at
+        FROM volunteer_tasks;
+        DROP TABLE volunteer_tasks;
+        ALTER TABLE volunteer_tasks_new RENAME TO volunteer_tasks;
+        PRAGMA foreign_keys = ON;
+        """
+    )
+
+
 def init_db() -> None:
     with db_session() as conn:
         conn.executescript(
@@ -165,6 +220,14 @@ def init_db() -> None:
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 FOREIGN KEY (official_id) REFERENCES official_accounts(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS volunteer_sessions (
+                token_hash TEXT PRIMARY KEY,
+                volunteer_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                FOREIGN KEY (volunteer_id) REFERENCES volunteers(id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS audit_logs (
@@ -315,7 +378,9 @@ def init_db() -> None:
                     CHECK(verification_status IN ('Verified', 'Pending')),
                 skills TEXT NOT NULL DEFAULT 'First Aid, Evacuation',
                 lat REAL NOT NULL,
-                lng REAL NOT NULL
+                lng REAL NOT NULL,
+                pin_hash TEXT NOT NULL DEFAULT '',
+                is_active INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS volunteer_tasks (
@@ -332,8 +397,13 @@ def init_db() -> None:
                     CHECK(priority IN ('Critical', 'High', 'Medium', 'Low')),
                 assigned_volunteer_id INTEGER,
                 status TEXT NOT NULL DEFAULT 'Pending'
-                    CHECK(status IN ('Pending', 'Accepted', 'In Progress', 'Completed')),
+                    CHECK(status IN ('Pending', 'Accepted', 'On the Way', 'Reached', 'In Progress', 'Completed', 'Escalated')),
                 follow_up_notes TEXT DEFAULT '',
+                issue_outcome TEXT DEFAULT '',
+                en_route_at TEXT DEFAULT '',
+                reached_at TEXT DEFAULT '',
+                completed_at TEXT DEFAULT '',
+                timeline_json TEXT DEFAULT '[]',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY (household_id) REFERENCES households(id) ON DELETE SET NULL,
@@ -470,6 +540,29 @@ def init_db() -> None:
                 "district_name": "TEXT NOT NULL DEFAULT ''",
                 "mandal_code": "TEXT NOT NULL DEFAULT ''",
                 "mandal_name": "TEXT NOT NULL DEFAULT ''",
+                "pin_hash": "TEXT NOT NULL DEFAULT ''",
+                "is_active": "INTEGER NOT NULL DEFAULT 1",
+            },
+        )
+        _ensure_columns(
+            conn,
+            "citizen_reports",
+            {
+                "volunteer_id": "INTEGER",
+                "officer_analysis_note": "TEXT DEFAULT ''",
+                "assigned_volunteer_id": "INTEGER",
+            },
+        )
+        _ensure_columns(
+            conn,
+            "volunteer_tasks",
+            {
+                "issue_outcome": "TEXT DEFAULT ''",
+                "en_route_at": "TEXT DEFAULT ''",
+                "reached_at": "TEXT DEFAULT ''",
+                "completed_at": "TEXT DEFAULT ''",
+                "timeline_json": "TEXT DEFAULT '[]'",
             },
         )
         _migrate_alerts_allow_cancelled(conn)
+        _migrate_volunteer_tasks_lifecycle(conn)

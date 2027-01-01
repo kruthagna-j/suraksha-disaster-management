@@ -234,6 +234,7 @@ export const PublicHomePage: React.FC = () => {
     }
     setSavingAddr(true);
     try {
+      let syncedServer = false;
       if (draftProfile.household_code.trim() && online) {
         try {
           await api.publicUpdateFamilyAddress({
@@ -242,13 +243,15 @@ export const PublicHomePage: React.FC = () => {
             head_name: draftProfile.sender_name.trim() || undefined,
             ...draftProfile.address,
           });
-        } catch {
-          // Keep saved locally on phone if Family ID was not yet registered
+          syncedServer = true;
+        } catch (err: any) {
+          notify('warning', `Saved on this phone, but could not update server record: ${err.message}`);
         }
       }
       persistProfile(draftProfile);
       setShowAddressForm(false);
-      notify('success', 'Family address saved on this phone.');
+      if (syncedServer) notify('success', 'Family address updated on this phone and on the emergency server.');
+      else if (!draftProfile.household_code.trim()) notify('success', 'Family address saved on this phone.');
     } finally {
       setSavingAddr(false);
     }
@@ -357,9 +360,12 @@ export const PublicHomePage: React.FC = () => {
       });
       const refCode = res.reference_code || res.matched_household_code || '';
       const msg = status === 'Confirmed Safe' ? t.sentOnlineSafe : t.sentOnlineHelp;
-      setLastResult({ mode: 'online', status, refCode, message: msg });
+      setLastResult({ mode: 'online', status, refCode, message: res.warning ? `${msg} ${res.warning}` : msg });
       if (refCode) setLookupCode(refCode);
-      notify(status === 'Confirmed Safe' ? 'success' : 'warning', `${msg}${refCode ? ` (ID: ${refCode})` : ''}`);
+      notify(
+        res.warning ? 'warning' : status === 'Confirmed Safe' ? 'success' : 'warning',
+        `${msg}${refCode ? ` (ID: ${refCode})` : ''}${res.warning ? ` — ${res.warning}` : ''}`
+      );
       setNote('');
       if (status === 'Confirmed Safe') setSelectedNeed('');
     } catch {

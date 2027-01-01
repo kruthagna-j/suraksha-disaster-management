@@ -61,8 +61,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const notify = useCallback((type: ToastMsg['type'], text: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev, { id, type, text }]);
-    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 5000);
+    setToasts((prev) => [...prev.slice(-1), { id, type, text }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 3500);
   }, []);
 
   const dismissToast = useCallback((id: number) => {

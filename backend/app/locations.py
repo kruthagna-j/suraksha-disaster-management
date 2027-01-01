@@ -384,3 +384,38 @@ def resolve_hierarchy_by_codes(
                 result["state_name"] = r["state_name"]
 
     return result
+
+
+def resolve_village_by_name(village_name: str) -> Dict[str, str]:
+    """Best-effort lookup when a compact SRK1| offline SMS/QR carries only a village name."""
+    name = (village_name or "").strip().lower()
+    if len(name) < 3:
+        return {}
+    with db_session() as conn:
+        rows = conn.execute(
+            """
+            SELECT v.village_code, v.village_name, sd.subdistrict_code, sd.subdistrict_name,
+                   d.district_code, d.district_name, s.state_code, s.state_name
+            FROM lgd_villages v
+            JOIN lgd_subdistricts sd ON sd.subdistrict_code = v.subdistrict_code
+            JOIN lgd_districts d ON d.district_code = sd.district_code
+            JOIN lgd_states s ON s.state_code = d.state_code
+            WHERE LOWER(v.village_name) = ?
+            LIMIT 2
+            """,
+            (name,),
+        ).fetchall()
+        # Only auto-assign when uniquely matched to avoid wrong-district assignment
+        if len(rows) == 1:
+            r = rows[0]
+            return {
+                "state_code": r["state_code"],
+                "state_name": r["state_name"],
+                "district_code": r["district_code"],
+                "district_name": r["district_name"],
+                "mandal_code": r["subdistrict_code"],
+                "mandal_name": r["subdistrict_name"],
+                "village_code": r["village_code"],
+                "village_name": r["village_name"],
+            }
+    return {}

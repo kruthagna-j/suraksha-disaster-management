@@ -4,6 +4,7 @@ import { AppProvider } from './context/AppContext';
 import { ToastStack } from './components/ToastStack';
 import { PublicHomePage } from './pages/PublicHomePage';
 import { OfflineHelpPage } from './pages/OfflineHelpPage';
+import { VolunteerPortalPage } from './pages/VolunteerPortalPage';
 import { LoginPage } from './pages/LoginPage';
 import { AdminLayout } from './components/AdminLayout';
 import { AdminOverviewPage } from './pages/AdminOverviewPage';
@@ -22,6 +23,9 @@ export function App() {
           {/* Public Citizen / Village Portal (No Login) */}
           <Route path="/" element={<PublicHomePage />} />
           <Route path="/offline-help" element={<OfflineHelpPage />} />
+
+          {/* Dedicated Local Volunteer Portal (Volunteer ID/Phone + PIN) */}
+          <Route path="/volunteer" element={<VolunteerPortalPage />} />
 
           {/* Official Login (IMD, Weather, Rescue & District Authority Only) */}
           <Route path="/login" element={<LoginPage />} />

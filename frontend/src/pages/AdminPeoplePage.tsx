@@ -43,6 +43,9 @@ export const AdminPeoplePage: React.FC = () => {
 
   const [priorities, setPriorities] = useState<any[]>([]);
   const [reports, setReports] = useState<any[]>([]);
+  const [roleFilter, setRoleFilter] = useState<'All' | 'Volunteer' | 'Citizen'>('All');
+  const [reviewTarget, setReviewTarget] = useState<{ report: any; decision: 'Verified' | 'Dismissed' } | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
   const [packets, setPackets] = useState<any[]>([]);
   const [calls, setCalls] = useState<any[]>([]);
   const [households, setHouseholds] = useState<any[]>([]);
@@ -69,7 +72,7 @@ export const AdminPeoplePage: React.FC = () => {
   }, [selectedDistrictCode]);
 
   const [assignTarget, setAssignTarget] = useState<any>(null);
-  const [selectedVolId, setSelectedVolId] = useState<number>(1);
+  const [selectedVolId, setSelectedVolId] = useState<number | null>(null);
 
   // Add / Edit Family modal
   const [showFamilyModal, setShowFamilyModal] = useState(false);
@@ -98,7 +101,7 @@ export const AdminPeoplePage: React.FC = () => {
   const activeDistrict = filterLoc.district_code || selectedDistrictCode || undefined;
 
   useEffect(() => {
-    const loadAll = () =>
+    const loadAll = (silent = false) =>
       Promise.all([
         api.getAIOverview({
           state_code: filterLoc.state_code || undefined,
@@ -113,8 +116,8 @@ export const AdminPeoplePage: React.FC = () => {
           village_code: filterLoc.village_code || undefined,
           search,
         }),
-        api.getOfflinePackets(),
-        api.getHelplineCalls(),
+        api.getOfflinePackets(activeDistrict),
+        api.getHelplineCalls(activeDistrict),
         api.getVolunteers(),
       ])
         .then(([aiRes, hhRes, pktRes, callRes, volRes]) => {
@@ -125,14 +128,16 @@ export const AdminPeoplePage: React.FC = () => {
           setCalls(callRes.calls || []);
           const verified = (volRes.volunteers || []).filter((v: any) => v.verification_status === 'Verified');
           setVolunteers(verified);
-          if (verified.length > 0 && !verified.some((v: any) => v.id === selectedVolId)) {
-            setSelectedVolId(verified[0].id);
-          }
+          setSelectedVolId((prev) =>
+            verified.some((v: any) => v.id === prev) ? prev : verified[0]?.id ?? null
+          );
         })
-        .catch((err) => notify('error', err.message));
+        .catch((err) => {
+          if (!silent) notify('error', err.message);
+        });
 
-    loadAll();
-    const timer = window.setInterval(loadAll, 15000);
+    loadAll(false);
+    const timer = window.setInterval(() => loadAll(true), 15000);
     return () => window.clearInterval(timer);
   }, [
     filterLoc.state_code,
@@ -144,26 +149,49 @@ export const AdminPeoplePage: React.FC = () => {
   ]);
 
   const handleAssign = async () => {
-    if (!assignTarget) return;
-    const locText = [
-      assignTarget.house_address,
-      assignTarget.village_name || assignTarget.village,
-      assignTarget.mandal_name,
-      assignTarget.district_name,
-    ]
-      .filter(Boolean)
-      .join(', ');
+    if (!assignTarget || !selectedVolId) {
+      notify('warning', 'Please choose a verified volunteer first.');
+      return;
+    }
+    const locText = assignTarget._isReport
+      ? [
+          assignTarget.house_address,
+          assignTarget.village_name || assignTarget.village,
+          assignTarget.mandal_name,
+          assignTarget.district_name,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : [
+          assignTarget.house_address,
+          assignTarget.village_name || assignTarget.village,
+          assignTarget.mandal_name,
+          assignTarget.district_name,
+        ]
+          .filter(Boolean)
+          .join(', ');
     try {
       await api.createTask({
-        household_id: assignTarget.household_id,
-        title: `Rescue Team Visit — ${assignTarget.head_name}`,
-        location: locText || assignTarget.village,
-        area: assignTarget.district_name || assignTarget.area,
-        assistance_description: assignTarget.assistance_need || 'Check on this family and provide any help they need.',
-        priority: assignTarget.priority_level === 'Critical' ? 'Critical' : 'High',
+        household_id: assignTarget._isReport ? null : assignTarget.household_id,
+        report_id: assignTarget._isReport ? assignTarget.id : null,
+        title: assignTarget._isReport
+          ? `Respond to ${assignTarget.report_code} (${assignTarget.reported_category || assignTarget.ai_suggested_category})`
+          : `Visit Family — ${assignTarget.head_name}`,
+        location: locText || assignTarget.village || 'See report',
+        area: assignTarget.district_name || assignTarget.area || 'Telangana',
+        assistance_description: assignTarget._isReport
+          ? assignTarget.description
+          : assignTarget.assistance_need || 'Check on this family and provide any help they need.',
+        priority: assignTarget._isReport
+          ? assignTarget.ai_severity === 'High'
+            ? 'Critical'
+            : 'High'
+          : assignTarget.priority_level === 'Critical'
+          ? 'Critical'
+          : 'High',
         assigned_volunteer_id: selectedVolId,
       });
-      notify('success', `Rescue team assigned to ${assignTarget.head_name}.`);
+      notify('success', `Volunteer assigned to ${assignTarget._isReport ? assignTarget.report_code : assignTarget.head_name}.`);
       setAssignTarget(null);
       triggerRefresh();
     } catch (err: any) {
@@ -171,10 +199,12 @@ export const AdminPeoplePage: React.FC = () => {
     }
   };
 
-  const handleVerifyReport = async (id: number, status: 'Verified' | 'Dismissed') => {
+  const handleVerifyReport = async (id: number, status: 'Verified' | 'Dismissed', noteText?: string) => {
     try {
-      await api.verifyReport(id, status);
-      notify('success', status === 'Verified' ? 'Report marked as confirmed.' : 'Report dismissed.');
+      await api.verifyReport(id, status, noteText);
+      notify('success', status === 'Verified' ? 'Report confirmed with analysis note.' : 'Report dismissed.');
+      setReviewTarget(null);
+      setReviewNote('');
       triggerRefresh();
     } catch (err: any) {
       notify('error', err.message);
@@ -517,56 +547,119 @@ export const AdminPeoplePage: React.FC = () => {
             )}
           </div>
 
-          {/* Public Reports */}
+          {/* Reports from Citizens & Local Volunteers */}
           <div className="space-y-2.5">
-            <h2 className="text-sm font-extrabold text-[#0F172A]">
-              Dangerous Situations Reported by the Public ({reports.length})
-            </h2>
-            {reports.map((r) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold text-[#0F172A]">
+                Reports Received ({reports.length})
+              </h2>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                {(['All', 'Volunteer', 'Citizen'] as const).map((rf) => (
+                  <button
+                    key={rf}
+                    type="button"
+                    onClick={() => setRoleFilter(rf)}
+                    className={`px-2.5 py-1 rounded-lg border transition ${
+                      roleFilter === rf
+                        ? 'bg-[#0F2942] text-white border-[#0F2942]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {rf === 'All'
+                      ? `All (${reports.length})`
+                      : rf === 'Volunteer'
+                      ? `From Volunteers (${reports.filter((x) => x.reporter_role === 'Volunteer').length})`
+                      : `From Citizens (${reports.filter((x) => x.reporter_role !== 'Volunteer').length})`}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {reports
+              .filter((r) =>
+                roleFilter === 'All'
+                  ? true
+                  : roleFilter === 'Volunteer'
+                  ? r.reporter_role === 'Volunteer'
+                  : r.reporter_role !== 'Volunteer'
+              )
+              .map((r) => (
               <div
                 key={r.id}
-                className="card-clean p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className={`card-clean p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                  r.reporter_role === 'Volunteer' ? 'border-l-4 border-l-emerald-600' : ''
+                }`}
               >
-                <div className="text-xs space-y-1">
+                <div className="text-xs space-y-1 flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-500">{r.report_code}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        r.reporter_role === 'Volunteer'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {r.reporter_role === 'Volunteer' ? 'From Volunteer' : 'From Citizen'}
+                    </span>
                     <span className="font-bold text-[#0F172A]">
                       {[r.village_name || r.village, r.mandal_name, r.district_name].filter(Boolean).join(', ')}
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold">
-                      {r.ai_suggested_category}
+                      {r.reported_category || r.ai_suggested_category}
                     </span>
                     <SeverityBadge severity={r.ai_severity} />
                     {r.duplicate_group_id && (
                       <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-bold">
-                        {r.duplicate_count} similar reports nearby
+                        {r.duplicate_count} similar reports in same village
                       </span>
                     )}
                   </div>
                   {r.house_address && (
-                    <div className="font-semibold text-slate-700">House Address: {r.house_address}</div>
+                    <div className="font-semibold text-slate-700">House Address / Landmark: {r.house_address}</div>
                   )}
                   <p className="text-sm text-slate-800">{r.description}</p>
+                  <div className="text-[11px] text-slate-500">{r.ai_explanation}</div>
+                  {r.officer_analysis_note && (
+                    <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-950">
+                      <strong>Officer Analysis:</strong> {r.officer_analysis_note}
+                    </div>
+                  )}
                   <div className="text-[11px] text-slate-500">
-                    Reported by {r.reporter_name}{r.phone ? ` (${r.phone})` : ''} • {r.created_at} • Review status: <strong>{r.verification_status === 'Pending' ? 'Waiting for Officer Check' : r.verification_status}</strong>
+                    Reported by {r.reporter_name}{r.phone ? ` (${r.phone})` : ''} • {r.created_at} • Status: <strong>{r.verification_status === 'Pending' ? 'Waiting for Officer Check' : r.verification_status}</strong>
                   </div>
                 </div>
-                {r.verification_status === 'Pending' && (
-                  <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap sm:flex-col items-stretch gap-1.5 shrink-0">
+                  {canManageVisits && (
                     <button
-                      onClick={() => handleVerifyReport(r.id, 'Verified')}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                      onClick={() => setAssignTarget({ ...r, _isReport: true })}
+                      className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-bold hover:bg-blue-800"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Confirm True
+                      <UserPlus className="w-3.5 h-3.5" /> Assign Volunteer
                     </button>
-                    <button
-                      onClick={() => handleVerifyReport(r.id, 'Dismissed')}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50"
-                    >
-                      <XCircle className="w-3.5 h-3.5" /> Dismiss
-                    </button>
-                  </div>
-                )}
+                  )}
+                  {r.verification_status === 'Pending' && (
+                    <>
+                      <button
+                        onClick={() => {
+                          setReviewTarget({ report: r, decision: 'Verified' });
+                          setReviewNote(r.officer_analysis_note || '');
+                        }}
+                        className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Analyze &amp; Confirm
+                      </button>
+                      <button
+                        onClick={() => {
+                          setReviewTarget({ report: r, decision: 'Dismissed' });
+                          setReviewNote(r.officer_analysis_note || '');
+                        }}
+                        className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Dismiss
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -687,27 +780,32 @@ export const AdminPeoplePage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4">
             <h3 className="text-base font-extrabold text-[#0F172A]">
-              Assign a Rescue Team to This Family
+              {assignTarget._isReport ? `Assign Volunteer to ${assignTarget.report_code}` : 'Assign a Volunteer to This Family'}
             </h3>
             <div className="text-xs text-slate-700 bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-0.5">
-              <div className="font-bold text-slate-900">{assignTarget.head_name}</div>
+              <div className="font-bold text-slate-900">
+                {assignTarget._isReport ? assignTarget.reported_category || assignTarget.ai_suggested_category : assignTarget.head_name}
+              </div>
               <div>
                 {[assignTarget.house_address, assignTarget.village_name || assignTarget.village, assignTarget.mandal_name, assignTarget.district_name]
                   .filter(Boolean)
                   .join(', ')}
               </div>
-              <div className="text-slate-500">{householdStatusLabel(assignTarget.response_status)}</div>
+              <div className="text-slate-500">
+                {assignTarget._isReport ? assignTarget.description : householdStatusLabel(assignTarget.response_status)}
+              </div>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Choose Assigned Rescue Worker</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Choose Assigned Rescue Worker / Volunteer</label>
               <select
-                value={selectedVolId}
+                value={selectedVolId ?? ''}
                 onChange={(e) => setSelectedVolId(Number(e.target.value))}
                 className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
               >
+                {volunteers.length === 0 && <option value="">No verified volunteers available</option>}
                 {volunteers.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.name} — {v.district_name || v.village} ({volunteerAvailabilityLabel(v.availability)})
+                    {v.name} ({v.volunteer_code}) — {v.district_name || v.village} ({volunteerAvailabilityLabel(v.availability)})
                   </option>
                 ))}
               </select>
@@ -716,8 +814,8 @@ export const AdminPeoplePage: React.FC = () => {
               <button onClick={() => setAssignTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">
                 Cancel
               </button>
-              <button onClick={handleAssign} className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold">
-                Assign Rescue Team
+              <button disabled={!selectedVolId} onClick={handleAssign} className="px-4 py-2 rounded-xl bg-blue-700 text-white text-xs font-bold disabled:opacity-50">
+                Assign Volunteer
               </button>
             </div>
           </div>
@@ -821,6 +919,46 @@ export const AdminPeoplePage: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Report Analysis & Review Modal */}
+      {reviewTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-3 text-sm">
+            <h3 className="text-base font-extrabold text-[#0F172A]">
+              {reviewTarget.decision === 'Verified' ? 'Confirm & Save Analysis' : 'Dismiss Report'} — {reviewTarget.report.report_code}
+            </h3>
+            <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200">
+              {reviewTarget.report.description}
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Officer Analysis / Feedback Note (visible to volunteer if they sent this report)
+              </label>
+              <textarea
+                rows={3}
+                value={reviewNote}
+                onChange={(e) => setReviewNote(e.target.value)}
+                placeholder="e.g., Confirmed water depth 2ft; sending boat team from district HQ."
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setReviewTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleVerifyReport(reviewTarget.report.id, reviewTarget.decision, reviewNote)}
+                className={`px-4 py-2 rounded-xl text-white text-xs font-bold ${
+                  reviewTarget.decision === 'Verified' ? 'bg-emerald-600' : 'bg-slate-700'
+                }`}
+              >
+                {reviewTarget.decision === 'Verified' ? 'Confirm True & Save Note' : 'Dismiss Report'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

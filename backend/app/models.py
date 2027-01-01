@@ -8,8 +8,37 @@ AlertStatusType = Literal["Draft", "Authority Review", "Approved", "Published", 
 HouseholdStatusType = Literal[
     "Confirmed Safe", "Assistance Required", "No Response", "Not Yet Contacted"
 ]
-TaskStatusType = Literal["Pending", "Accepted", "In Progress", "Completed"]
+TaskStatusType = Literal[
+    "Pending", "Accepted", "On the Way", "Reached", "In Progress", "Completed", "Escalated"
+]
 PriorityType = Literal["Critical", "High", "Medium", "Low"]
+
+
+class VolunteerLoginInput(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=40, description="Volunteer ID like VOL-01 or 10-digit phone")
+    pin: str = Field(..., min_length=4, max_length=12)
+
+
+class VolunteerPinResetInput(BaseModel):
+    new_pin: str = Field(..., min_length=4, max_length=12)
+
+
+class VolunteerAvailabilityInput(BaseModel):
+    availability: Literal["Available", "On Task", "Offline"]
+
+
+class VolunteerFieldReportInput(BaseModel):
+    state_code: str = Field(default="36", max_length=10)
+    state_name: str = Field(default="Telangana", max_length=100)
+    district_code: str = Field(default="", max_length=20)
+    district_name: str = Field(default="", max_length=120)
+    mandal_code: str = Field(default="", max_length=20)
+    mandal_name: str = Field(default="", max_length=120)
+    village_code: str = Field(default="", max_length=20)
+    village_name: str = Field(default="", max_length=120)
+    house_address: str = Field(default="", max_length=300)
+    reported_category: str = Field(default="Flood", max_length=60)
+    description: str = Field(..., min_length=5, max_length=1200)
 
 
 class LoginInput(BaseModel):
@@ -267,6 +296,7 @@ class AlertTransition(BaseModel):
 
 class ReportVerifyInput(BaseModel):
     verification_status: Literal["Pending", "Verified", "Dismissed", "Merged"]
+    officer_analysis_note: Optional[str] = Field(default=None, max_length=1000)
 
 
 class AnalyzeTextInput(BaseModel):
@@ -291,6 +321,7 @@ class VolunteerCreateInput(BaseModel):
     mandal_code: str = Field(default="", max_length=20)
     mandal_name: str = Field(default="", max_length=120)
     skills: str = Field(default="First Aid, Safety Checks", max_length=240)
+    login_pin: str = Field(default="1234", min_length=4, max_length=12)
 
 
 class VolunteerUpdateInput(BaseModel):
@@ -316,6 +347,7 @@ class VolunteerTaskUpdate(BaseModel):
     status: Optional[TaskStatusType] = None
     assigned_volunteer_id: Optional[int] = None
     follow_up_notes: Optional[str] = None
+    issue_outcome: Optional[str] = Field(default=None, max_length=160)
     household_status_update: Optional[HouseholdStatusType] = None
     updated_by: str = "Rescue Worker"
 

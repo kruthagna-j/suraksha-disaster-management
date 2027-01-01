@@ -61,6 +61,17 @@ def ensure_official_accounts() -> None:
                 )
 
 
+def ensure_volunteer_pins() -> None:
+    """Assign default demo login PIN '1234' (scrypt-hashed) to volunteers created before PIN login existed."""
+    with db_session() as conn:
+        rows = conn.execute("SELECT id FROM volunteers WHERE pin_hash IS NULL OR pin_hash = ''").fetchall()
+        for r in rows:
+            conn.execute(
+                "UPDATE volunteers SET pin_hash = ?, is_active = 1 WHERE id = ?",
+                (hash_password("1234"), r["id"]),
+            )
+
+
 def clear_all_cases() -> None:
     """Remove all family, report, warning, call, relay, visit, and emergency location records.
     Preserves official LGD location data, officer login accounts, active sessions, and rescue workers.
@@ -193,12 +204,13 @@ def reset_and_seed_demo() -> None:
                 INSERT INTO volunteers (
                     volunteer_code, name, phone, assigned_area, village,
                     state_code, state_name, district_code, district_name, mandal_code, mandal_name,
-                    availability, verification_status, skills, lat, lng
-                ) VALUES (?, ?, ?, ?, ?, '36', 'Telangana', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    availability, verification_status, skills, lat, lng, pin_hash, is_active
+                ) VALUES (?, ?, ?, ?, ?, '36', 'Telangana', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
                     v[9], v[10], v[11], round(coords["lat"] + 0.01, 5), round(coords["lng"] - 0.01, 5),
+                    hash_password("1234"),
                 ),
             )
 

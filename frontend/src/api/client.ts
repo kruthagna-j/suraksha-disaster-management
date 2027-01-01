@@ -1,4 +1,66 @@
 const TOKEN_KEY = 'suraksha_official_token';
+const VOL_TOKEN_KEY = 'suraksha_volunteer_token';
+
+export interface VolunteerUser {
+  id: number;
+  volunteer_code: string;
+  name: string;
+  phone: string;
+  assigned_area: string;
+  village: string;
+  state_code: string;
+  state_name: string;
+  district_code: string;
+  district_name: string;
+  mandal_code: string;
+  mandal_name: string;
+  availability: 'Available' | 'On Task' | 'Offline';
+  verification_status: 'Verified' | 'Pending';
+  skills: string;
+  is_active?: boolean;
+}
+
+export function getVolunteerToken(): string | null {
+  try {
+    return localStorage.getItem(VOL_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setVolunteerToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(VOL_TOKEN_KEY, token);
+    else localStorage.removeItem(VOL_TOKEN_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function volunteerRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  const token = getVolunteerToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`/api${path}`, { ...options, headers });
+  if (!res.ok) {
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('suraksha-vol-auth-expired'));
+    }
+    let message = `Could not complete the request (${res.status}).`;
+    try {
+      const data = await res.json();
+      if (data?.detail) message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+  return res.json() as Promise<T>;
+}
 
 export interface OfficialPermissions {
   can_draft_warnings: boolean;
@@ -302,16 +364,30 @@ export const api = {
     request<any>(`/households/${id}`, { method: 'DELETE' }, true),
   getHouseholdHistory: (id: number) => request<any>(`/households/${id}/history`, {}, true),
 
-  getReports: (district_code?: string) =>
-    request<any>(`/reports${buildQuery({ district_code })}`, {}, true),
-  verifyReport: (id: number, verification_status: string) =>
-    request<any>(`/reports/${id}/verify`, { method: 'PATCH', body: JSON.stringify({ verification_status }) }, true),
+  getReports: (params?: { district_code?: string; reporter_role?: string } | string) => {
+    if (typeof params === 'string') return request<any>(`/reports${buildQuery({ district_code: params })}`, {}, true);
+    return request<any>(`/reports${buildQuery(params || {})}`, {}, true);
+  },
+  verifyReport: (id: number, verification_status: string, officer_analysis_note?: string) =>
+    request<any>(
+      `/reports/${id}/verify`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          verification_status,
+          ...(officer_analysis_note !== undefined ? { officer_analysis_note } : {}),
+        }),
+      },
+      true
+    ),
 
-  getOfflinePackets: () => request<any>('/offline/packets', {}, true),
+  getOfflinePackets: (district_code?: string) =>
+    request<any>(`/offline/packets${buildQuery({ district_code })}`, {}, true),
   updateOfflinePacket: (id: number, status: 'Received' | 'Acknowledged' | 'Dispatched') =>
     request<any>(`/offline/packets/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }, true),
 
-  getHelplineCalls: () => request<any>('/helpline/calls', {}, true),
+  getHelplineCalls: (district_code?: string) =>
+    request<any>(`/helpline/calls${buildQuery({ district_code })}`, {}, true),
   updateHelplineCall: (id: number, status: 'Logged' | 'Callback Completed' | 'Dispatched') =>
     request<any>(`/helpline/calls/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }, true),
 
@@ -321,6 +397,56 @@ export const api = {
     request<any>('/volunteers', { method: 'POST', body: JSON.stringify(body) }, true),
   updateVolunteer: (id: number, body: any) =>
     request<any>(`/volunteers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }, true),
+  deleteVolunteer: (id: number) =>
+    request<any>(`/volunteers/${id}`, { method: 'DELETE' }, true),
+  resetVolunteerPin: (id: number, new_pin: string) =>
+    request<any>(`/volunteers/${id}/reset-pin`, { method: 'POST', body: JSON.stringify({ new_pin }) }, true),
+  getVolunteerAnalysis: (id: number) =>
+    request<any>(`/volunteers/${id}/analysis`, {}, true),
+
+  // Dedicated Local Volunteer Portal
+  volunteerLogin: (identifier: string, pin: string) =>
+    request<{ token: string; expires_at: string; volunteer: VolunteerUser }>('/volunteer-auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, pin }),
+    }),
+  volunteerLogout: () => volunteerRequest<any>('/volunteer-auth/logout', { method: 'POST' }),
+  volunteerMe: () => volunteerRequest<any>('/volunteer-portal/me'),
+  volunteerUpdateAvailability: (availability: 'Available' | 'On Task' | 'Offline') =>
+    volunteerRequest<any>('/volunteer-portal/availability', {
+      method: 'PATCH',
+      body: JSON.stringify({ availability }),
+    }),
+  volunteerUpdateTask: (
+    taskId: number,
+    body: {
+      status?: string;
+      follow_up_notes?: string;
+      issue_outcome?: string;
+      household_status_update?: 'Confirmed Safe' | 'Assistance Required';
+    }
+  ) =>
+    volunteerRequest<any>(`/volunteer-portal/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  volunteerSubmitReport: (body: {
+    state_code?: string;
+    state_name?: string;
+    district_code?: string;
+    district_name?: string;
+    mandal_code?: string;
+    mandal_name?: string;
+    village_code?: string;
+    village_name?: string;
+    house_address?: string;
+    reported_category: string;
+    description: string;
+  }) =>
+    volunteerRequest<any>('/volunteer-portal/reports', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   getTasks: (params?: { district_code?: string; status?: string }) =>
     request<any>(`/tasks${buildQuery(params || {})}`, {}, true),
